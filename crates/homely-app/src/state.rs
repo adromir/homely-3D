@@ -72,6 +72,62 @@ pub enum ToolMode {
     DrawPathway,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuProfile {
+    #[default]
+    DedicatedHighPerf,
+    IntegratedPowerSaver,
+    Auto,
+    CustomAdapter,
+}
+
+impl GpuProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DedicatedHighPerf => "dgpu",
+            Self::IntegratedPowerSaver => "igpu",
+            Self::Auto => "auto",
+            Self::CustomAdapter => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s.trim() {
+            "igpu" => Self::IntegratedPowerSaver,
+            "auto" => Self::Auto,
+            "custom" => Self::CustomAdapter,
+            _ => Self::DedicatedHighPerf,
+        }
+    }
+}
+
+const GPU_PREFS_PATH: &str = "homely_gpu_prefs.cfg";
+
+pub fn load_gpu_prefs() -> (GpuProfile, String) {
+    let Ok(text) = std::fs::read_to_string(GPU_PREFS_PATH) else {
+        return (GpuProfile::DedicatedHighPerf, String::new());
+    };
+    let mut profile = GpuProfile::DedicatedHighPerf;
+    let mut adapter = String::new();
+    for line in text.lines() {
+        if let Some(val) = line.strip_prefix("profile=") {
+            profile = GpuProfile::parse(val);
+        } else if let Some(val) = line.strip_prefix("adapter=") {
+            adapter = val.trim().to_string();
+        }
+    }
+    (profile, adapter)
+}
+
+pub fn save_gpu_prefs(profile: GpuProfile, custom_adapter: &str) {
+    let content = format!(
+        "profile={}\nadapter={}\n",
+        profile.as_str(),
+        custom_adapter.trim()
+    );
+    let _ = std::fs::write(GPU_PREFS_PATH, content);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolyEditTarget {
     FloorZone(String),
@@ -140,6 +196,11 @@ pub struct EditorState {
     pub sky_preset: homely_viewer3d::SkyPreset,
     pub project_path: String,
     pub import_sh3x_path: String,
+    pub gpu_dialog_open: bool,
+    pub gpu_profile: GpuProfile,
+    pub gpu_custom_adapter: String,
+    pub active_gpu_info: String,
+    pub gpu_restart_hint: bool,
     pub status: String,
     next_id: u64,
 }
@@ -204,6 +265,7 @@ impl Default for EditorState {
         let _ = history.execute(&mut project, ProjectCommand::AddWall(wall1));
         let _ = history.execute(&mut project, ProjectCommand::AddWall(wall2));
 
+        let (gpu_profile, gpu_custom_adapter) = load_gpu_prefs();
         Self {
             lang: Lang::De,
             project,
@@ -252,6 +314,11 @@ impl Default for EditorState {
             sky_preset: homely_viewer3d::SkyPreset::ClearDay,
             project_path: "homely_project.h3d".into(),
             import_sh3x_path: "import.sh3x".into(),
+            gpu_dialog_open: false,
+            gpu_profile,
+            gpu_custom_adapter,
+            active_gpu_info: "Detecting...".into(),
+            gpu_restart_hint: false,
             status: "Bereit — Linksklick: Auswählen/Ziehen | Strg+Klick: Wand/Punkt | Rechtsklick: Menü".into(),
             next_id: 100,
         }

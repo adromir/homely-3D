@@ -2,8 +2,8 @@
 
 use crate::i18n::{tr, Lang};
 use crate::state::{
-    corner, BuildingDragState, ContextMenuKind, ContextMenuState, DragAnchorState, DragHandleKind,
-    EditorState, PolyEditTarget, ProjectDialogState, ToolMode,
+    corner, save_gpu_prefs, BuildingDragState, ContextMenuKind, ContextMenuState, DragAnchorState,
+    DragHandleKind, EditorState, GpuProfile, PolyEditTarget, ProjectDialogState, ToolMode,
 };
 use crate::theme::{self, apply_native_theme, dock_style, load_logo_texture};
 use bevy::app::AppExit;
@@ -249,6 +249,12 @@ pub fn draw_dock_ui(
                     if ui.checkbox(&mut editor.show_3d_viewer, s.menu_toggle_3d).clicked() {
                         ui.close();
                     }
+                    ui.separator();
+                    if ui.button(s.menu_gpu_settings).clicked() {
+                        editor.gpu_dialog_open = true;
+                        editor.gpu_restart_hint = false;
+                        ui.close();
+                    }
                 });
 
                 ui.menu_button(s.menu_language, |ui| {
@@ -489,6 +495,7 @@ pub fn draw_dock_ui(
 
     draw_context_menu(ctx, &mut editor);
     draw_project_dialog(ctx, &mut editor);
+    draw_gpu_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -3317,6 +3324,81 @@ fn draw_history_panel(ui: &mut egui::Ui, editor: &mut EditorState) {
                 editor.status = format!("History error: {err}");
             }
         }
+    }
+}
+
+fn draw_gpu_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.gpu_dialog_open {
+        return;
+    }
+    let s = tr(editor.lang);
+    let mut open = true;
+    egui::Window::new(s.menu_gpu_settings)
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_width(400.0);
+            ui.label(egui::RichText::new(s.gpu_active).strong());
+            ui.label(
+                egui::RichText::new(&editor.active_gpu_info)
+                    .monospace()
+                    .color(theme::ACCENT_BLUE),
+            );
+            ui.separator();
+            ui.label(egui::RichText::new(s.gpu_profile_label).strong());
+
+            let mut changed = false;
+            changed |= ui
+                .radio_value(
+                    &mut editor.gpu_profile,
+                    GpuProfile::DedicatedHighPerf,
+                    s.gpu_dgpu,
+                )
+                .changed();
+            changed |= ui
+                .radio_value(
+                    &mut editor.gpu_profile,
+                    GpuProfile::IntegratedPowerSaver,
+                    s.gpu_igpu,
+                )
+                .changed();
+            changed |= ui
+                .radio_value(&mut editor.gpu_profile, GpuProfile::Auto, s.gpu_auto)
+                .changed();
+            changed |= ui
+                .radio_value(
+                    &mut editor.gpu_profile,
+                    GpuProfile::CustomAdapter,
+                    s.gpu_custom,
+                )
+                .changed();
+
+            if editor.gpu_profile == GpuProfile::CustomAdapter {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}:", s.gpu_adapter_name));
+                    changed |= ui.text_edit_singleline(&mut editor.gpu_custom_adapter).changed();
+                });
+            }
+
+            if changed {
+                save_gpu_prefs(editor.gpu_profile, &editor.gpu_custom_adapter);
+                editor.gpu_restart_hint = true;
+            }
+
+            if editor.gpu_restart_hint {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(s.gpu_restart_notice)
+                        .small()
+                        .color(egui::Color32::from_rgb(120, 220, 140)),
+                );
+            }
+        });
+
+    if !open {
+        editor.gpu_dialog_open = false;
     }
 }
 

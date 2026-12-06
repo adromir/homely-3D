@@ -8,6 +8,9 @@ mod ui;
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
+use bevy::render::RenderPlugin;
 use bevy::window::{ExitCondition, WindowCreated};
 use bevy::winit::WINIT_WINDOWS;
 use bevy_egui::{
@@ -15,22 +18,44 @@ use bevy_egui::{
     PrimaryEguiContext,
 };
 use homely_viewer3d::{Viewer3dCamera, Viewer3dPlugin, Viewer3dState};
-use state::EditorState;
+use state::{load_gpu_prefs, EditorState, GpuProfile};
 use ui::{draw_dock_ui, draw_preview_3d_overlay, DockLayout};
 
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 struct Viewer3dEguiPass;
 
 fn main() {
+    let (gpu_profile, gpu_adapter) = load_gpu_prefs();
+    let (power_preference, adapter_name) = match gpu_profile {
+        GpuProfile::DedicatedHighPerf => (PowerPreference::HighPerformance, None),
+        GpuProfile::IntegratedPowerSaver => (PowerPreference::LowPower, None),
+        GpuProfile::Auto => (PowerPreference::None, None),
+        GpuProfile::CustomAdapter => (
+            PowerPreference::None,
+            (!gpu_adapter.trim().is_empty()).then_some(gpu_adapter),
+        ),
+    };
+
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Homely 3D — 2D Planner".into(),
-                ..default()
-            }),
-            exit_condition: ExitCondition::OnPrimaryClosed,
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Homely 3D — 2D Planner".into(),
+                        ..default()
+                    }),
+                    exit_condition: ExitCondition::OnPrimaryClosed,
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                        power_preference,
+                        adapter_name,
+                        ..default()
+                    })),
+                    ..default()
+                }),
+        )
         .add_plugins(EguiPlugin::default())
         .add_plugins(Viewer3dPlugin)
         .init_resource::<EditorState>()
@@ -44,9 +69,24 @@ fn main() {
                 sync_editor_to_viewer3d,
                 attach_egui_to_viewer3d_camera,
                 apply_window_icons,
+                detect_active_gpu,
             ),
         )
         .run();
+}
+
+fn detect_active_gpu(
+    adapter: Option<Res<RenderAdapterInfo>>,
+    mut editor: ResMut<EditorState>,
+    mut done: Local<bool>,
+) {
+    if *done {
+        return;
+    }
+    if let Some(info) = adapter {
+        editor.active_gpu_info = format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
+        *done = true;
+    }
 }
 
 fn attach_egui_to_viewer3d_camera(

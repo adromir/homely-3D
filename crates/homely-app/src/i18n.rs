@@ -165,6 +165,15 @@ pub struct Strings {
     pub mat_gravel: &'static str,
     pub mat_concrete: &'static str,
     pub mat_tiles: &'static str,
+    pub menu_gpu_settings: &'static str,
+    pub gpu_active: &'static str,
+    pub gpu_profile_label: &'static str,
+    pub gpu_dgpu: &'static str,
+    pub gpu_igpu: &'static str,
+    pub gpu_auto: &'static str,
+    pub gpu_custom: &'static str,
+    pub gpu_adapter_name: &'static str,
+    pub gpu_restart_notice: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -324,6 +333,15 @@ static DE: Strings = Strings {
     mat_gravel: "Kies",
     mat_concrete: "Beton",
     mat_tiles: "Außenfliesen",
+    menu_gpu_settings: "GPU & Energieprofil...",
+    gpu_active: "Aktive Grafikkarte",
+    gpu_profile_label: "GPU-Profil",
+    gpu_dgpu: "Dedizierte GPU (Qualitatives Rendering / Raytracing)",
+    gpu_igpu: "Integrierte GPU / iGPU (Stromsparende Preview)",
+    gpu_auto: "Automatisch (Systemstandard)",
+    gpu_custom: "Benutzerdefinierter Adapter-Name",
+    gpu_adapter_name: "Adapter-Filter (z. B. NVIDIA / Radeon / Intel)",
+    gpu_restart_notice: "Profil gespeichert — wird beim nächsten Start der Anwendung aktiv.",
 };
 
 static EN: Strings = Strings {
@@ -476,4 +494,13 @@ static EN: Strings = Strings {
     mat_gravel: "Gravel",
     mat_concrete: "Concrete",
     mat_tiles: "Exterior Tiles",
+    menu_gpu_settings: "GPU & Power Profile...",
+    gpu_active: "Active GPU",
+    gpu_profile_label: "GPU Profile",
+    gpu_dgpu: "Dedicated GPU (High-Quality Rendering / Raytracing)",
+    gpu_igpu: "Integrated GPU / iGPU (Power-Saving Preview)",
+    gpu_auto: "Automatic (System Default)",
+    gpu_custom: "Custom Adapter Name",
+    gpu_adapter_name: "Adapter Filter (e.g. NVIDIA / Radeon / Intel)",
+    gpu_restart_notice: "Profile saved — takes effect on next application restart.",
 };
