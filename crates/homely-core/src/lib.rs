@@ -6,6 +6,7 @@
 //! - 3D coordinates (Bevy / glTF Y-up): `X` width, `Y` height above level floor, `Z` depth
 //! - Angles: radians
 
+pub mod ai;
 pub mod assets_online;
 pub mod command;
 pub mod db;
@@ -13,6 +14,7 @@ pub mod export3d;
 pub mod geometry;
 pub mod ha;
 pub mod ipc;
+pub mod pathtracer;
 pub mod plugins;
 pub mod rooms;
 pub mod sh3d;

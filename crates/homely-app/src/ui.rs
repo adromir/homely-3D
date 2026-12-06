@@ -537,6 +537,12 @@ pub fn draw_dock_ui(
                 if ui.button("🧩 Plugins").on_hover_text(s.menu_lua_plugins).clicked() {
                     editor.show_plugins_dialog = true;
                 }
+                if ui.button("✨ AI").on_hover_text(s.menu_ai_studio).clicked() {
+                    editor.show_ai_dialog = true;
+                }
+                if ui.button("☀ Raytrace").on_hover_text(s.menu_pathtracer).clicked() {
+                    editor.show_pathtrace_dialog = true;
+                }
             });
         });
 
@@ -805,6 +811,8 @@ pub fn draw_dock_ui(
     draw_mobile_sync_dialog(ctx, &mut editor);
     draw_online_assets_dialog(ctx, &mut editor);
     draw_plugins_dialog(ctx, &mut editor);
+    draw_ai_dialog(ctx, &mut editor);
+    draw_pathtrace_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -4926,6 +4934,211 @@ fn draw_plugins_dialog(ctx: &egui::Context, editor: &mut EditorState) {
         });
     if !open {
         editor.show_plugins_dialog = false;
+    }
+}
+
+fn draw_ai_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_ai_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    egui::Window::new(s.menu_ai_studio)
+        .open(&mut open)
+        .resizable(true)
+        .default_width(520.0)
+        .show(ctx, |ui| {
+            use homely_core::ai::{
+                assess_vram_for_ai, default_managed_models, verify_file_sha256, AiBackendKind,
+                AiGenerationRequest, AiJobStatus, AiTaskKind,
+            };
+            ui.horizontal(|ui| {
+                ui.label("Detected VRAM (MB):");
+                ui.add(egui::DragValue::new(&mut editor.ai_vram_mb).range(0..=65536).speed(512));
+            });
+            let vram = assess_vram_for_ai(editor.ai_vram_mb);
+            ui.colored_label(
+                if vram.sufficient_for_local {
+                    egui::Color32::from_rgb(130, 220, 140)
+                } else {
+                    egui::Color32::from_rgb(245, 195, 90)
+                },
+                vram.recommendation,
+            );
+
+            ui.separator();
+            ui.heading("Model Manager (SHA-256)");
+            let models_dir = std::path::PathBuf::from("models");
+            for m in default_managed_models() {
+                let p = models_dir.join(&m.filename);
+                let exists = p.exists();
+                let verified = exists && verify_file_sha256(&p, &m.expected_sha256).unwrap_or(false);
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "{}: {}",
+                        m.name,
+                        if verified {
+                            "Installed & Verified"
+                        } else {
+                            "Not Installed"
+                        }
+                    ));
+                });
+            }
+
+            ui.separator();
+            ui.heading("Generator");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut editor.ai_task_kind, AiTaskKind::TexturePbr, "Texture PBR");
+                ui.selectable_value(&mut editor.ai_task_kind, AiTaskKind::ImageTo3d, "Image-to-3D (.glb)");
+                ui.separator();
+                ui.selectable_value(&mut editor.ai_backend, AiBackendKind::ComfyUi, "ComfyUI API");
+                ui.selectable_value(
+                    &mut editor.ai_backend,
+                    AiBackendKind::LocalSubprocess,
+                    "Local (diffusion/trellis)",
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Prompt:");
+                ui.text_edit_singleline(&mut editor.ai_prompt);
+            });
+            if editor.ai_backend == AiBackendKind::ComfyUi {
+                ui.horizontal(|ui| {
+                    ui.label("ComfyUI URL:");
+                    ui.text_edit_singleline(&mut editor.ai_comfy_url);
+                });
+            }
+            if editor.ai_task_kind == AiTaskKind::ImageTo3d {
+                ui.horizontal(|ui| {
+                    ui.label("Reference Image:");
+                    ui.text_edit_singleline(&mut editor.ai_ref_image);
+                    if ui.button("...").clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("Image", &["png", "jpg", "jpeg"])
+                            .pick_file()
+                        {
+                            editor.ai_ref_image = p.to_string_lossy().into_owned();
+                        }
+                    }
+                });
+            }
+            if ui.button("Queue Generation Job").clicked() {
+                let req = AiGenerationRequest {
+                    kind: editor.ai_task_kind,
+                    backend: editor.ai_backend,
+                    prompt: editor.ai_prompt.clone(),
+                    reference_image: (!editor.ai_ref_image.trim().is_empty())
+                        .then(|| std::path::PathBuf::from(&editor.ai_ref_image)),
+                    comfy_url: editor.ai_comfy_url.clone(),
+                    timeout_secs: 60,
+                };
+                editor.ai_queue.submit(req);
+            }
+
+            ui.separator();
+            ui.label("Job Queue:");
+            let jobs = editor
+                .ai_queue
+                .jobs
+                .lock()
+                .map(|j| j.clone())
+                .unwrap_or_default();
+            for job in jobs.iter().rev().take(8) {
+                ui.horizontal(|ui| {
+                    let st_txt = match &job.status {
+                        AiJobStatus::Queued => "Queued".into(),
+                        AiJobStatus::Running => "Running...".into(),
+                        AiJobStatus::Completed { output_path, from_cache } => {
+                            if *from_cache {
+                                format!("Cached: {}", output_path.display())
+                            } else {
+                                format!("Done: {}", output_path.display())
+                            }
+                        }
+                        AiJobStatus::Cancelled => "Cancelled".into(),
+                        AiJobStatus::Failed(e) => format!("Failed: {e}"),
+                    };
+                    ui.label(format!("{} | {} — {}", job.id, job.request.prompt, st_txt));
+                    if matches!(job.status, AiJobStatus::Running | AiJobStatus::Queued)
+                        && ui.small_button("Cancel").clicked()
+                    {
+                        editor.ai_queue.cancel(&job.id);
+                    }
+                });
+            }
+        });
+    if !open {
+        editor.show_ai_dialog = false;
+    }
+}
+
+fn draw_pathtrace_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_pathtrace_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    egui::Window::new(s.menu_pathtracer)
+        .open(&mut open)
+        .resizable(true)
+        .default_width(480.0)
+        .show(ctx, |ui| {
+            let cap = homely_core::pathtracer::assess_raytracing_capability(&editor.active_gpu_info);
+            ui.label(format!("Mode: {}", cap.active_mode));
+            ui.label(cap.reason);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Samples / Pixel:");
+                ui.add(egui::DragValue::new(&mut editor.pathtrace_samples).range(1..=32));
+                if ui.button("Render Pathtraced Frame (320x200)").clicked() {
+                    let az = editor.sun_azimuth_deg.to_radians();
+                    let el = editor.sun_elevation_deg.to_radians();
+                    let sun_dir = [
+                        el.cos() * az.cos(),
+                        el.sin().max(0.15),
+                        el.cos() * az.sin(),
+                    ];
+                    let cx = (editor.plan_width * 0.35) as f32;
+                    let cz = (editor.plan_height * 0.35) as f32;
+                    let rgba = homely_core::pathtracer::render_pathtraced_scene(
+                        &editor.project,
+                        [cx - 6.0, 5.0, cz + 8.0],
+                        [cx, 1.2, cz],
+                        sun_dir,
+                        320,
+                        200,
+                        editor.pathtrace_samples,
+                    );
+                    editor.pathtrace_preview = Some((320, 200, rgba));
+                    editor.pathtrace_status = "Rendered 320x200 pathtraced frame".into();
+                }
+                if editor.pathtrace_preview.is_some() && ui.button("Save PNG...").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("PNG Image", &["png"])
+                        .set_file_name("render_pathtraced.png")
+                        .save_file()
+                    {
+                        if let Some((w, h, ref rgba)) = editor.pathtrace_preview {
+                            if let Some(img) = image::RgbaImage::from_raw(w, h, rgba.clone()) {
+                                match img.save(&path) {
+                                    Ok(()) => {
+                                        editor.pathtrace_status =
+                                            format!("Saved {}", path.display());
+                                    }
+                                    Err(e) => editor.pathtrace_status = format!("Save error: {e}"),
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            if !editor.pathtrace_status.is_empty() {
+                ui.label(&editor.pathtrace_status);
+            }
+        });
+    if !open {
+        editor.show_pathtrace_dialog = false;
     }
 }
 

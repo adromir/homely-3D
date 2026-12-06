@@ -233,6 +233,8 @@ pub struct Strings {
     pub menu_mobile_sync: &'static str,
     pub menu_online_assets: &'static str,
     pub menu_lua_plugins: &'static str,
+    pub menu_ai_studio: &'static str,
+    pub menu_pathtracer: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -460,6 +462,8 @@ static DE: Strings = Strings {
     menu_mobile_sync: "Mobile-Scan Sync (Port 8089)...",
     menu_online_assets: "Online-Asset-Katalog (CC0)...",
     menu_lua_plugins: "Lua-Plugins & Konsole...",
+    menu_ai_studio: "KI-Studio & Model-Manager...",
+    menu_pathtracer: "Raytracing / Pathtracing...",
 };
 
 static EN: Strings = Strings {
@@ -680,4 +684,6 @@ static EN: Strings = Strings {
     menu_mobile_sync: "Mobile Scan Sync (Port 8089)...",
     menu_online_assets: "Online Asset Catalog (CC0)...",
     menu_lua_plugins: "Lua Plugins & Console...",
+    menu_ai_studio: "AI Studio & Model Manager...",
+    menu_pathtracer: "Raytracing / Pathtracing...",
 };
