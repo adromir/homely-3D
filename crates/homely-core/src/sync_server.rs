@@ -7,10 +7,12 @@ use crate::command::{CommandHistory, ProjectCommand};
 use crate::{Level, PointType, Project, SurfaceFinish, Wall, WallAnchorPoint};
 use qrcode::QrCode;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 pub const MOBILE_SYNC_PORT: u16 = 8089;
+const MAX_SCAN_BODY_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MobileScanWall {
@@ -60,13 +62,21 @@ pub fn build_pairing_qr(host: &str, token: &str) -> (String, usize, Vec<bool>) {
     (uri, w, modules)
 }
 
-/// Validate `Authorization: Bearer <token>` header against expected pairing token.
+/// Validate `Authorization: Bearer <token>` header against expected pairing token in constant time.
 pub fn is_authorized(auth_header: Option<&str>, expected_token: &str) -> bool {
-    let Some(hdr) = auth_header else {
+    let Some(tok) = auth_header.and_then(|hdr| hdr.strip_prefix("Bearer ")).map(str::trim) else {
         return false;
     };
-    hdr.strip_prefix("Bearer ")
-        .is_some_and(|tok| tok.trim() == expected_token)
+    let a = tok.as_bytes();
+    let b = expected_token.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// Apply a parsed [`MobileScanPayload`] as a new level on `project`.
@@ -75,6 +85,19 @@ pub fn apply_mobile_scan(
     history: &mut CommandHistory,
     payload: MobileScanPayload,
 ) -> Result<String, String> {
+    if !payload.height.is_finite() {
+        return Err("Non-finite level height in mobile scan".into());
+    }
+    for (i, w) in payload.walls.iter().enumerate() {
+        if !(w.x0.is_finite()
+            && w.y0.is_finite()
+            && w.x1.is_finite()
+            && w.y1.is_finite()
+            && w.thickness.is_finite())
+        {
+            return Err(format!("Non-finite coordinates in mobile scan wall #{i}"));
+        }
+    }
     let idx = project.levels.len() + 1;
     let level_id = format!("scan-lvl-{idx}");
     let top_elev = project
@@ -197,7 +220,12 @@ impl MobileSyncServer {
                         continue;
                     }
                     let mut body = String::new();
-                    if req.as_reader().read_to_string(&mut body).is_err() {
+                    if req
+                        .as_reader()
+                        .take(MAX_SCAN_BODY_BYTES)
+                        .read_to_string(&mut body)
+                        .is_err()
+                    {
                         let _ = req.respond(
                             tiny_http::Response::from_string("Bad Body").with_status_code(400),
                         );

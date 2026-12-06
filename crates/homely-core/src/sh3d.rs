@@ -86,7 +86,18 @@ pub fn import_sh3d_from_reader<R: Read + Seek>(reader: R) -> Result<Project, Cor
     let mut min_x = f64::MAX;
     let mut min_y = f64::MAX;
     let mut raw_walls: Vec<Wall> = Vec::new();
-    let mut raw_furn: Vec<(String, String, f64, f64, f64, f64, f64, f64, f64, bool)> = Vec::new();
+    struct RawSh3dFurniture {
+        name: String,
+        level_id: String,
+        x: f64,
+        y: f64,
+        elev: f64,
+        width: f64,
+        height: f64,
+        angle: f64,
+        is_opening: bool,
+    }
+    let mut raw_furn: Vec<RawSh3dFurniture> = Vec::new();
     let mut wall_idx = 1usize;
     let mut level_idx = 0i32;
 
@@ -208,14 +219,24 @@ pub fn import_sh3d_from_reader<R: Read + Seek>(reader: R) -> Result<Project, Cor
                 let y = attr_f64(&attrs, "y", 0.0) / 100.0;
                 let elev = attr_f64(&attrs, "elevation", 0.0) / 100.0;
                 let w = (attr_f64(&attrs, "width", 90.0) / 100.0).max(0.2);
-                let d = (attr_f64(&attrs, "depth", 50.0) / 100.0).max(0.1);
+                let _d = (attr_f64(&attrs, "depth", 50.0) / 100.0).max(0.1);
                 let h = (attr_f64(&attrs, "height", 80.0) / 100.0).max(0.2);
                 let angle = attr_f64(&attrs, "angle", 0.0);
                 let is_opening = tag_name == "doorOrWindow"
                     || attrs.get("doorOrWindow").is_some_and(|v| v == "true");
                 min_x = min_x.min(x);
                 min_y = min_y.min(y);
-                raw_furn.push((name, level_id, x, y, elev, w, d, h, angle, is_opening));
+                raw_furn.push(RawSh3dFurniture {
+                    name,
+                    level_id,
+                    x,
+                    y,
+                    elev,
+                    width: w,
+                    height: h,
+                    angle,
+                    is_opening,
+                });
             }
             _ => {}
         }
@@ -248,9 +269,18 @@ pub fn import_sh3d_from_reader<R: Read + Seek>(reader: R) -> Result<Project, Cor
         project.walls.push(w);
     }
 
-    for (idx, (name, lvl, x, y, elev, w, _d, h, angle, is_opening)) in
-        raw_furn.into_iter().enumerate()
-    {
+    for (idx, item) in raw_furn.into_iter().enumerate() {
+        let RawSh3dFurniture {
+            name,
+            level_id: lvl,
+            x,
+            y,
+            elev,
+            width: w,
+            height: h,
+            angle,
+            is_opening,
+        } = item;
         let level_id = if project.levels.iter().any(|l| l.id == lvl) {
             lvl
         } else {
@@ -447,8 +477,26 @@ fn parse_java_properties(text: &str) -> HashMap<String, String> {
     map
 }
 
-/// Import a Sweet Home 3D `.sh3f` furniture library ZIP (`PluginFurnitureCatalog.properties`) into `lib_dir` (FR-32).
-pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogItem>, CoreError> {
+fn safe_archive_rel_path(raw: &str) -> Option<PathBuf> {
+    let normalized = raw.replace('\\', "/");
+    let mut clean = PathBuf::new();
+    for comp in Path::new(normalized.trim_start_matches('/')).components() {
+        match comp {
+            std::path::Component::Normal(c) => clean.push(c),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return None,
+        }
+    }
+    (!clean.as_os_str().is_empty()).then_some(clean)
+}
+
+fn extract_sh3_archive_and_read_props(
+    path: &Path,
+    lib_dir: &Path,
+    props_filename: &str,
+) -> Result<String, CoreError> {
     let file = std::fs::File::open(path)?;
     let mut archive = ZipArchive::new(file)?;
     std::fs::create_dir_all(lib_dir)?;
@@ -456,7 +504,7 @@ pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogIte
     let mut props_text = String::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        if entry.name().ends_with("PluginFurnitureCatalog.properties") {
+        if entry.name().ends_with(props_filename) {
             entry.read_to_string(&mut props_text)?;
             break;
         }
@@ -464,20 +512,18 @@ pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogIte
     if props_text.is_empty() {
         return Err(CoreError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "Missing PluginFurnitureCatalog.properties in .sh3f",
+            format!("Missing {props_filename} in archive"),
         )));
     }
 
-    // Extract bundled model/texture files into lib_dir
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         if entry.is_dir() {
             continue;
         }
-        let rel = entry.name().trim_start_matches('/');
-        if rel.contains("..") {
+        let Some(rel) = safe_archive_rel_path(entry.name()) else {
             continue;
-        }
+        };
         let dest = lib_dir.join(rel);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
@@ -485,6 +531,14 @@ pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogIte
         let mut out = std::fs::File::create(&dest)?;
         std::io::copy(&mut entry, &mut out)?;
     }
+
+    Ok(props_text)
+}
+
+/// Import a Sweet Home 3D `.sh3f` furniture library ZIP (`PluginFurnitureCatalog.properties`) into `lib_dir` (FR-32).
+pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogItem>, CoreError> {
+    let props_text =
+        extract_sh3_archive_and_read_props(path, lib_dir, "PluginFurnitureCatalog.properties")?;
 
     let props = parse_java_properties(&props_text);
     let mut items = Vec::new();
@@ -547,41 +601,8 @@ pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogIte
 
 /// Import a Sweet Home 3D `.sh3t` texture library ZIP (`PluginTexturesCatalog.properties`) into `lib_dir` (FR-32).
 pub fn import_sh3t_library(path: &Path, lib_dir: &Path) -> Result<Vec<ImportedTexture>, CoreError> {
-    let file = std::fs::File::open(path)?;
-    let mut archive = ZipArchive::new(file)?;
-    std::fs::create_dir_all(lib_dir)?;
-
-    let mut props_text = String::new();
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.name().ends_with("PluginTexturesCatalog.properties") {
-            entry.read_to_string(&mut props_text)?;
-            break;
-        }
-    }
-    if props_text.is_empty() {
-        return Err(CoreError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "Missing PluginTexturesCatalog.properties in .sh3t",
-        )));
-    }
-
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.is_dir() {
-            continue;
-        }
-        let rel = entry.name().trim_start_matches('/');
-        if rel.contains("..") {
-            continue;
-        }
-        let dest = lib_dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut out = std::fs::File::create(&dest)?;
-        std::io::copy(&mut entry, &mut out)?;
-    }
+    let props_text =
+        extract_sh3_archive_and_read_props(path, lib_dir, "PluginTexturesCatalog.properties")?;
 
     let props = parse_java_properties(&props_text);
     let mut textures = Vec::new();

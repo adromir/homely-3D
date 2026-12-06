@@ -233,6 +233,15 @@ pub fn execute_ipc_request(
             thickness,
             height,
         } => {
+            if !(start_x.is_finite()
+                && start_y.is_finite()
+                && end_x.is_finite()
+                && end_y.is_finite()
+                && thickness.is_finite()
+                && height.is_finite())
+            {
+                return IpcResponse::err("non-finite wall coordinates or dimensions");
+            }
             let target_level = if project.levels.iter().any(|l| l.id == level_id) {
                 level_id
             } else if let Some(first) = project.levels.first() {
@@ -339,6 +348,9 @@ pub fn execute_ipc_request(
             pos_z,
             rot_y,
         } => {
+            if !(pos_x.is_finite() && pos_y.is_finite() && pos_z.is_finite() && rot_y.is_finite()) {
+                return IpcResponse::err("non-finite furniture transform");
+            }
             let target_level = if project.levels.iter().any(|l| l.id == level_id) {
                 level_id
             } else if let Some(first) = project.levels.first() {

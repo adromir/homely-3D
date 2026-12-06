@@ -49,6 +49,7 @@ impl LuaPluginHost {
     pub fn new() -> Result<Self, String> {
         let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8;
         let lua = Lua::new_with(libs, mlua::LuaOptions::default()).map_err(|e| e.to_string())?;
+        let _ = lua.set_memory_limit(16 * 1024 * 1024);
         let queues = Arc::new(Mutex::new(SharedPluginQueues::default()));
 
         {
@@ -84,18 +85,32 @@ impl LuaPluginHost {
                             Option<f64>,
                             Option<f64>,
                         )| {
-                            let mut q = q_wall.lock().unwrap();
+                            let t = thickness.unwrap_or(0.24);
+                            let h = height.unwrap_or(2.5);
+                            if !(x0.is_finite()
+                                && y0.is_finite()
+                                && x1.is_finite()
+                                && y1.is_finite()
+                                && t.is_finite()
+                                && h.is_finite())
+                            {
+                                return Err(mlua::Error::external(
+                                    "non-finite coordinates in homely.add_wall",
+                                ));
+                            }
+                            let mut q = q_wall
+                                .lock()
+                                .map_err(|_| mlua::Error::external("plugin queue poisoned"))?;
                             let idx = q.pending_commands.len() + 1;
                             let wid = format!("lua-wall-{idx}");
-                            let h = height.unwrap_or(2.5);
                             q.pending_commands.push(ProjectCommand::AddWall(Wall {
                                 id: wid.clone(),
                                 name: format!("Lua Wall {idx}"),
                                 level_id,
                                 is_closed_loop: false,
-                                thickness: thickness.unwrap_or(0.24),
-                                start_height: h,
-                                end_height: h,
+                                thickness: t.clamp(0.05, 1.0),
+                                start_height: h.clamp(0.5, 10.0),
+                                end_height: h.clamp(0.5, 10.0),
                                 side_a_finish: SurfaceFinish::default_wall(),
                                 side_b_finish: SurfaceFinish::default_wall(),
                                 anchors: vec![
@@ -143,7 +158,15 @@ impl LuaPluginHost {
                             f64,
                             Option<f64>,
                         )| {
-                            let mut q = q_furn.lock().unwrap();
+                            let ry = rot_y.unwrap_or(0.0);
+                            if !(x.is_finite() && y.is_finite() && z.is_finite() && ry.is_finite()) {
+                                return Err(mlua::Error::external(
+                                    "non-finite transform in homely.place_furniture",
+                                ));
+                            }
+                            let mut q = q_furn
+                                .lock()
+                                .map_err(|_| mlua::Error::external("plugin queue poisoned"))?;
                             let idx = q.pending_commands.len() + 1;
                             let fid = format!("lua-furn-{idx}");
                             q.pending_commands
@@ -157,7 +180,7 @@ impl LuaPluginHost {
                                         pos_x: x,
                                         pos_y: y,
                                         pos_z: z,
-                                        rot_y: rot_y.unwrap_or(0.0),
+                                        rot_y: ry,
                                         ..Transform3D::default()
                                     },
                                     wall_mount_wall_id: None,

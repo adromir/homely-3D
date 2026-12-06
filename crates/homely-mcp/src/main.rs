@@ -454,8 +454,10 @@ mod tests {
         let path = dir.join("homely_mcp_test.sh3x");
         let _ = std::fs::remove_file(&path);
 
-        let mut proj = Project::default();
-        proj.name = "MCP Test".into();
+        let mut proj = Project {
+            name: "MCP Test".into(),
+            ..Default::default()
+        };
         proj.levels.push(Level {
             id: "lvl-1".into(),
             name: "EG".into(),

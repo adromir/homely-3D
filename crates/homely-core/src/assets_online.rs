@@ -117,6 +117,15 @@ pub fn parse_custom_feed(json: &Value) -> Vec<OnlineAssetEntry> {
         .collect()
 }
 
+fn validate_http_url(raw: &str) -> Result<&str, String> {
+    let u = raw.trim();
+    if u.starts_with("https://") || u.starts_with("http://") {
+        Ok(u)
+    } else {
+        Err("Only http:// and https:// URLs are allowed".into())
+    }
+}
+
 /// Fetch catalog entries from the selected official open API or custom feed URL.
 pub fn fetch_online_catalog(
     source: OnlineSource,
@@ -133,7 +142,7 @@ pub fn fetch_online_catalog(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "Custom feed URL is empty".to_string())?;
-            u
+            validate_http_url(u)?
         }
     };
 
@@ -154,23 +163,24 @@ pub fn fetch_online_catalog(
 
 /// Download an [`OnlineAssetEntry`] into `dest_dir` and return the saved file path.
 pub fn download_online_asset(entry: &OnlineAssetEntry, dest_dir: &Path) -> Result<PathBuf, String> {
+    let dl_url = validate_http_url(&entry.download_url)?;
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let safe_id: String = entry
         .id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    let ext = if entry.download_url.ends_with(".zip") {
+    let ext = if dl_url.ends_with(".zip") {
         "zip"
-    } else if entry.download_url.ends_with(".glb") {
+    } else if dl_url.ends_with(".glb") {
         "glb"
-    } else if entry.download_url.contains("api.polyhaven.com/files") {
+    } else if dl_url.contains("api.polyhaven.com/files") {
         "json"
     } else {
         "bin"
     };
     let out_path = dest_dir.join(format!("{safe_id}.{ext}"));
-    let resp = ureq::get(&entry.download_url)
+    let resp = ureq::get(dl_url)
         .set("User-Agent", "Homely3D/0.1")
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;

@@ -190,16 +190,14 @@ fn sync_editor_to_viewer3d(
     *prev_viewer_visible = Some(viewer.visible);
 }
 
+type IpcInboxItem = (
+    homely_core::ipc::IpcRequest,
+    std::sync::mpsc::Sender<homely_core::ipc::IpcResponse>,
+);
+
 #[derive(Resource, Default)]
 struct IpcBridgeInbox {
-    rx: Option<
-        std::sync::Mutex<
-            std::sync::mpsc::Receiver<(
-                homely_core::ipc::IpcRequest,
-                std::sync::mpsc::Sender<homely_core::ipc::IpcResponse>,
-            )>,
-        >,
-    >,
+    rx: Option<std::sync::Mutex<std::sync::mpsc::Receiver<IpcInboxItem>>>,
 }
 
 fn start_ipc_bridge(mut inbox: ResMut<IpcBridgeInbox>) {

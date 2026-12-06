@@ -627,15 +627,13 @@ fn rebuild_3d_scene(
                     (min_h - state.project.terrain.foundation_depth_m).min(-0.20);
                 let (fa, fb, fcap) =
                     build_mitered_wall_meshes(pairs, found_bot, level_elev, found_bot, level_elev, wall.is_closed_loop);
-                for m_opt in [fa, fb, fcap] {
-                    if let Some(m) = m_opt {
-                        commands.spawn((
-                            SceneMesh3d,
-                            Mesh3d(meshes.add(m)),
-                            MeshMaterial3d(foundation_mat.clone()),
-                            Transform::IDENTITY,
-                        ));
-                    }
+                for m in [fa, fb, fcap].into_iter().flatten() {
+                    commands.spawn((
+                        SceneMesh3d,
+                        Mesh3d(meshes.add(m)),
+                        MeshMaterial3d(foundation_mat.clone()),
+                        Transform::IDENTITY,
+                    ));
                 }
             }
 
@@ -1324,7 +1322,7 @@ fn texture_factor(tex: SurfaceTexture, px: u32, py: u32, noise: f32) -> f32 {
         }
         SurfaceTexture::WoodPlanks => {
             let plank = py / 16;
-            let seam = py % 16 == 0 || ((px + plank * 37) % 64 == 0);
+            let seam = py.is_multiple_of(16) || (px + plank * 37).is_multiple_of(64);
             let grain = ((px as f32 * 0.12 + plank as f32 * 1.7).sin()) * 0.04;
             if seam {
                 0.74
@@ -1340,7 +1338,7 @@ fn texture_factor(tex: SurfaceTexture, px: u32, py: u32, noise: f32) -> f32 {
             }
         }
         SurfaceTexture::Concrete => {
-            let panel_seam = px == 0 || py % 64 == 0;
+            let panel_seam = px == 0 || py.is_multiple_of(64);
             if panel_seam {
                 0.82
             } else {
