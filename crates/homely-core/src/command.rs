@@ -77,6 +77,7 @@ pub enum ProjectCommand {
         opening_id: String,
     },
     PlaceFurniture(FurnitureItem),
+    UpdateFurniture(FurnitureItem),
     RemoveFurniture {
         item_id: String,
     },
@@ -130,6 +131,7 @@ impl ProjectCommand {
             Self::UpdateOpening(o) => format!("Edit Opening {}", o.id),
             Self::RemoveOpening { opening_id } => format!("Remove Opening {opening_id}"),
             Self::PlaceFurniture(f) => format!("Place {}", f.catalog_item_id),
+            Self::UpdateFurniture(f) => format!("Edit {}", f.name),
             Self::RemoveFurniture { item_id } => format!("Remove {item_id}"),
             Self::MoveBuilding { wall_ids, .. } => format!("Move Building ({} walls)", wall_ids.len()),
             Self::Batch(cmds) => format!("Shared Corner ({} walls)", cmds.len()),
@@ -492,6 +494,18 @@ impl ProjectCommand {
                 Ok(Self::RemoveFurniture {
                     item_id: item.id.clone(),
                 })
+            }
+            Self::UpdateFurniture(item) => {
+                let existing = project
+                    .furniture
+                    .iter_mut()
+                    .find(|f| f.id == item.id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "furniture",
+                        id: item.id.clone(),
+                    })?;
+                let prev = std::mem::replace(existing, item.clone());
+                Ok(Self::UpdateFurniture(prev))
             }
             Self::RemoveFurniture { item_id } => {
                 let idx = find_index(&project.furniture, item_id, |f| &f.id, "furniture")?;

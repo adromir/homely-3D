@@ -22,9 +22,10 @@ use homely_core::rooms::{
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::svg::export_level_svg;
 use homely_core::{
-    BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone, Level,
-    Opening, OpeningType, PaintStyle, Pathway, PointType, SurfaceFinish, SurfaceTexture,
-    TerrainTexture, UnitSystem, Wall, WallAnchorPoint, METERS_PER_FOOT,
+    BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone,
+    FurnitureItem, Level, Opening, OpeningType, PaintStyle, Pathway, PointType, SurfaceFinish,
+    SurfaceTexture, TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint,
+    METERS_PER_FOOT,
 };
 use std::path::Path;
 
@@ -115,6 +116,10 @@ pub fn draw_dock_ui(
         if let Some(op_id) = editor.selected_opening_id.clone() {
             editor.execute_cmd(ProjectCommand::RemoveOpening { opening_id: op_id });
             editor.status = "Removed opening.".into();
+        } else if let Some(fid) = editor.selected_furniture_id.clone() {
+            editor.execute_cmd(ProjectCommand::RemoveFurniture { item_id: fid });
+            editor.selected_furniture_id = None;
+            editor.status = "Removed furniture.".into();
         } else {
             delete_selected_point(&mut editor);
         }
@@ -1196,12 +1201,126 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
         }
     }
 
+    // Draw placed furniture items on active level (FR-03)
+    for item in editor
+        .project
+        .furniture
+        .iter()
+        .filter(|f| f.level_id == editor.active_level_id)
+    {
+        let (bw, bd) = editor
+            .catalog
+            .iter()
+            .find(|c| c.id == item.catalog_item_id)
+            .map(|c| (c.default_width, c.default_depth))
+            .unwrap_or((1.0, 0.6));
+        let hw = bw * item.transform.scale_x * 0.5;
+        let hd = bd * item.transform.scale_z * 0.5;
+        let cos_r = item.transform.rot_y.cos();
+        let sin_r = item.transform.rot_y.sin();
+        let rot_pt = |lx: f64, lz: f64| -> egui::Pos2 {
+            world_to_screen(
+                item.transform.pos_x + lx * cos_r + lz * sin_r,
+                item.transform.pos_z - lx * sin_r + lz * cos_r,
+            )
+        };
+        let corners = vec![
+            rot_pt(-hw, -hd),
+            rot_pt(hw, -hd),
+            rot_pt(hw, hd),
+            rot_pt(-hw, hd),
+        ];
+        let is_f_sel = editor.selected_furniture_id.as_deref() == Some(&item.id);
+        let f_fill = if is_f_sel {
+            egui::Color32::from_rgba_unmultiplied(105, 185, 255, 130)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(185, 145, 95, 115)
+        };
+        let f_stroke = if is_f_sel {
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(100, 210, 255))
+        } else {
+            egui::Stroke::new(1.2, egui::Color32::from_rgb(225, 190, 140))
+        };
+        painter.add(egui::Shape::convex_polygon(corners, f_fill, f_stroke));
+        // Front edge indicator
+        painter.line_segment(
+            [rot_pt(-hw * 0.6, hd), rot_pt(hw * 0.6, hd)],
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 225, 150)),
+        );
+        painter.text(
+            world_to_screen(item.transform.pos_x, item.transform.pos_z),
+            egui::Align2::CENTER_CENTER,
+            &item.name,
+            egui::FontId::proportional(10.0),
+            egui::Color32::WHITE,
+        );
+    }
+
     let pointer_pos = response.hover_pos().filter(|p| canvas_rect.contains(*p));
     let ctrl_held = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
-    // Catalog Drag & Drop preview and placement onto walls
+    // Catalog Drag & Drop preview and placement onto walls or floor (FR-03 / FR-04)
     if let Some(drag_item) = editor.dragging_catalog_item.clone() {
         let drag_pos = ui.ctx().pointer_latest_pos().filter(|p| canvas_rect.contains(*p));
+        if drag_item.category == CatalogCategory::Furniture {
+            if let Some(pos) = drag_pos {
+                let (wx, wy) = screen_to_world(pos);
+                let (px, py, rot_y, snapped_wall) =
+                    snap_furniture_to_wall(wx, wy, drag_item.default_depth, editor);
+                let hw = drag_item.default_width * 0.5;
+                let hd = drag_item.default_depth * 0.5;
+                let cos_r = rot_y.cos();
+                let sin_r = rot_y.sin();
+                let rot_pt = |lx: f64, lz: f64| -> egui::Pos2 {
+                    world_to_screen(px + lx * cos_r + lz * sin_r, py - lx * sin_r + lz * cos_r)
+                };
+                let corners = vec![
+                    rot_pt(-hw, -hd),
+                    rot_pt(hw, -hd),
+                    rot_pt(hw, hd),
+                    rot_pt(-hw, hd),
+                ];
+                let col = if snapped_wall.is_some() {
+                    egui::Color32::from_rgb(105, 235, 130)
+                } else {
+                    egui::Color32::from_rgb(120, 185, 255)
+                };
+                painter.add(egui::Shape::convex_polygon(
+                    corners,
+                    col.linear_multiply(0.25),
+                    egui::Stroke::new(2.0, col),
+                ));
+
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    let id = editor.alloc_id("furn");
+                    let name = match editor.lang {
+                        Lang::De => drag_item.name_de.clone(),
+                        Lang::En => drag_item.name_en.clone(),
+                    };
+                    let item = FurnitureItem {
+                        id: id.clone(),
+                        name,
+                        level_id: editor.active_level_id.clone(),
+                        catalog_item_id: drag_item.id.clone(),
+                        asset_id: drag_item.asset_id.clone(),
+                        transform: Transform3D {
+                            pos_x: px,
+                            pos_y: drag_item.default_elevation,
+                            pos_z: py,
+                            rot_y,
+                            ..Default::default()
+                        },
+                        wall_mount_wall_id: snapped_wall,
+                        ha_binding_json: None,
+                    };
+                    editor.execute_cmd(ProjectCommand::PlaceFurniture(item));
+                    editor.selected_furniture_id = Some(id);
+                    editor.dragging_catalog_item = None;
+                }
+            } else if !ui.input(|i| i.pointer.primary_down()) {
+                editor.dragging_catalog_item = None;
+            }
+        } else {
         let wall_hit = drag_pos.and_then(|pos| {
             let (wx, wy) = screen_to_world(pos);
             find_wall_at_world(wx, wy, editor).map(|(wid, _)| (wid, wx, wy))
@@ -1279,6 +1398,7 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
                 insert_catalog_opening_at(editor, &wid, wx, wy, &drag_item);
             }
             editor.dragging_catalog_item = None;
+        }
         }
     }
 
@@ -1665,6 +1785,16 @@ fn handle_2d_input(
                 } else if let Some(hit) = hit_test_selected_poly_handle(editor, pos, world_to_screen) {
                     editor.dragging_poly_handle = Some(hit);
                     return;
+                } else if let Some(fid) = find_furniture_at_world(wx, wy, editor) {
+                    editor.selected_furniture_id = Some(fid.clone());
+                    editor.dragging_furniture_id = Some(fid);
+                    editor.selected_wall_id = None;
+                    editor.selected_anchor_index = None;
+                    editor.selected_opening_id = None;
+                    editor.selected_floor_zone_id = None;
+                    editor.selected_exterior_area_id = None;
+                    editor.selected_pathway_id = None;
+                    return;
                 } else if let Some(zid) = editor
                     .project
                     .floor_zones
@@ -1741,6 +1871,57 @@ fn handle_2d_input(
             }
 
             editor.drag_state = started_drag;
+        }
+    }
+
+    // Active furniture drag with optional Object-to-Wall normal snap
+    if let Some(fid) = editor.dragging_furniture_id.clone() {
+        if primary_down {
+            if let Some(pos) = pointer_pos {
+                let (wx, wy) = screen_to_world(pos);
+                let depth = editor
+                    .project
+                    .furniture
+                    .iter()
+                    .find(|f| f.id == fid)
+                    .and_then(|f| {
+                        editor
+                            .catalog
+                            .iter()
+                            .find(|c| c.id == f.catalog_item_id)
+                            .map(|c| c.default_depth * f.transform.scale_z)
+                    })
+                    .unwrap_or(0.6);
+                let (px, py, rot_y, wall_id) = if alt_held {
+                    (
+                        snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width),
+                        snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height),
+                        editor
+                            .project
+                            .furniture
+                            .iter()
+                            .find(|f| f.id == fid)
+                            .map(|f| f.transform.rot_y)
+                            .unwrap_or(0.0),
+                        None,
+                    )
+                } else {
+                    snap_furniture_to_wall(wx, wy, depth, editor)
+                };
+                if let Some(item) = editor.project.furniture.iter_mut().find(|f| f.id == fid) {
+                    item.transform.pos_x = px;
+                    item.transform.pos_z = py;
+                    if wall_id.is_some() {
+                        item.transform.rot_y = rot_y;
+                    }
+                    item.wall_mount_wall_id = wall_id;
+                    editor.dirty_3d = true;
+                }
+            }
+            return;
+        } else {
+            editor.dragging_furniture_id = None;
+            return;
         }
     }
 
@@ -2632,6 +2813,75 @@ fn finish_floor_zone_polygon(editor: &mut EditorState) {
     };
     editor.execute_cmd(ProjectCommand::AddFloorZone(zone));
     editor.selected_floor_zone_id = Some(id);
+}
+
+fn snap_furniture_to_wall(
+    wx: f64,
+    wy: f64,
+    item_depth: f64,
+    editor: &EditorState,
+) -> (f64, f64, f64, Option<String>) {
+    let mut best: Option<(f64, f64, f64, String, f64)> = None;
+    for wall in &editor.project.walls {
+        if wall.level_id != editor.active_level_id {
+            continue;
+        }
+        let line = tessellate_wall_centerline(wall, 0.02);
+        let t = project_point_onto_polyline_t(&line, wx, wy);
+        if let Some((pt, dir)) = sample_polyline_at_t(&line, t) {
+            let nx = -dir.y;
+            let ny = dir.x;
+            let dx = wx - pt.x;
+            let dy = wy - pt.y;
+            let signed_dist = dx * nx + dy * ny;
+            let target_dist = wall.thickness * 0.5 + item_depth * 0.5 + 0.01;
+            let err = (signed_dist.abs() - target_dist).abs();
+            if err <= 0.40 && best.as_ref().is_none_or(|(_, _, _, _, be)| err < *be) {
+                let sign = if signed_dist >= 0.0 { 1.0 } else { -1.0 };
+                let sx = (pt.x + nx * sign * target_dist).clamp(0.0, editor.plan_width);
+                let sy = (pt.y + ny * sign * target_dist).clamp(0.0, editor.plan_height);
+                // Align front of furniture away from wall normal
+                let rot_y = -(sign * ny).atan2(sign * nx) + std::f64::consts::FRAC_PI_2;
+                best = Some((sx, sy, rot_y, wall.id.clone(), err));
+            }
+        }
+    }
+    if let Some((sx, sy, rot_y, wid, _)) = best {
+        (sx, sy, rot_y, Some(wid))
+    } else {
+        (
+            snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width),
+            snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height),
+            0.0,
+            None,
+        )
+    }
+}
+
+fn find_furniture_at_world(wx: f64, wy: f64, editor: &EditorState) -> Option<String> {
+    for item in editor.project.furniture.iter().rev() {
+        if item.level_id != editor.active_level_id {
+            continue;
+        }
+        let (bw, bd) = editor
+            .catalog
+            .iter()
+            .find(|c| c.id == item.catalog_item_id)
+            .map(|c| (c.default_width, c.default_depth))
+            .unwrap_or((1.0, 0.6));
+        let hw = bw * item.transform.scale_x * 0.5;
+        let hd = bd * item.transform.scale_z * 0.5;
+        let dx = wx - item.transform.pos_x;
+        let dz = wy - item.transform.pos_z;
+        let cos_r = item.transform.rot_y.cos();
+        let sin_r = item.transform.rot_y.sin();
+        let lx = dx * cos_r - dz * sin_r;
+        let lz = dx * sin_r + dz * cos_r;
+        if lx.abs() <= hw && lz.abs() <= hd {
+            return Some(item.id.clone());
+        }
+    }
+    None
 }
 
 fn find_anchor_at_pos(
@@ -4813,6 +5063,63 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
             }
         }
     }
+
+    if let Some(fid) = editor.selected_furniture_id.clone() {
+        if let Some(mut item) = editor.project.furniture.iter().find(|f| f.id == fid).cloned() {
+            ui.separator();
+            ui.heading(&item.name);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.object_name));
+                changed |= ui.text_edit_singleline(&mut item.name).changed();
+            });
+            let u = editor.unit_system;
+            let len_u = u.len_suffix();
+            let mut dx = u.meters_to_display_len(item.transform.pos_x);
+            let mut dy = u.meters_to_display_len(item.transform.pos_y);
+            let mut dz = u.meters_to_display_len(item.transform.pos_z);
+            ui.horizontal(|ui| {
+                ui.label("X:");
+                if ui.add(egui::DragValue::new(&mut dx).speed(0.05).fixed_decimals(2).suffix(len_u)).changed() {
+                    item.transform.pos_x = u.display_len_to_meters(dx).clamp(0.0, editor.plan_width);
+                    changed = true;
+                }
+                ui.label("Z:");
+                if ui.add(egui::DragValue::new(&mut dz).speed(0.05).fixed_decimals(2).suffix(len_u)).changed() {
+                    item.transform.pos_z = u.display_len_to_meters(dz).clamp(0.0, editor.plan_height);
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.opening_elevation));
+                if ui.add(egui::DragValue::new(&mut dy).speed(0.05).range(0.0..=5.0).fixed_decimals(2).suffix(len_u)).changed() {
+                    item.transform.pos_y = u.display_len_to_meters(dy);
+                    changed = true;
+                }
+            });
+            let mut deg = item.transform.rot_y.to_degrees();
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.furn_rotation));
+                if ui.add(egui::DragValue::new(&mut deg).speed(1.0).range(-360.0..=360.0).fixed_decimals(1).suffix("°")).changed() {
+                    item.transform.rot_y = deg.to_radians();
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.furn_scale));
+                changed |= ui.add(egui::DragValue::new(&mut item.transform.scale_x).speed(0.05).range(0.2..=5.0).fixed_decimals(2).prefix("X:")).changed();
+                changed |= ui.add(egui::DragValue::new(&mut item.transform.scale_y).speed(0.05).range(0.2..=5.0).fixed_decimals(2).prefix("Y:")).changed();
+                changed |= ui.add(egui::DragValue::new(&mut item.transform.scale_z).speed(0.05).range(0.2..=5.0).fixed_decimals(2).prefix("Z:")).changed();
+            });
+            if changed {
+                editor.execute_cmd(ProjectCommand::UpdateFurniture(item));
+            }
+            if ui.button(s.furn_delete).clicked() {
+                editor.execute_cmd(ProjectCommand::RemoveFurniture { item_id: fid });
+                editor.selected_furniture_id = None;
+            }
+        }
+    }
 }
 
 fn draw_scene_tree(ui: &mut egui::Ui, editor: &mut EditorState) {
@@ -4944,8 +5251,14 @@ fn draw_scene_tree(ui: &mut egui::Ui, editor: &mut EditorState) {
                             .id_salt(format!("tree_furn_{sig}"))
                             .show(ui, |ui| {
                                 for f in room_furn {
+                                    let sel = editor.selected_furniture_id.as_deref() == Some(&f.id);
                                     let label = if f.name.is_empty() { &f.id } else { &f.name };
-                                    ui.label(label);
+                                    if ui.selectable_label(sel, label).clicked() {
+                                        editor.selected_furniture_id = Some(f.id.clone());
+                                        editor.selected_wall_id = None;
+                                        editor.selected_opening_id = None;
+                                        editor.selected_room_sig = None;
+                                    }
                                 }
                             });
                     });

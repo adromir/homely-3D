@@ -14,8 +14,8 @@ use homely_core::geometry::{
 };
 use homely_core::rooms::{detect_rooms, point_in_polygon, room_signature, triangulate_polygon};
 use homely_core::{
-    sample_terrain_height, ExteriorMaterial, Opening, OpeningType, PaintStyle, Project,
-    SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
+    builtin_catalog, sample_terrain_height, ExteriorMaterial, Opening, OpeningType, PaintStyle,
+    Project, SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
 };
 
 /// Bevy plugin that spawns the `Homely 3D — 3D Viewer` window and keeps 3D geometry in sync.
@@ -672,6 +672,54 @@ fn rebuild_3d_scene(
                 let tail_pairs = slice_offset_pairs(&centerline, pairs, cursor_t, 1.0);
                 spawn_wall_meshes(&mut commands, &mut meshes, &tail_pairs, y_bot, y_top, false);
             }
+        }
+
+        // Furniture items on this level (FR-03)
+        let catalog = builtin_catalog();
+        for item in state
+            .project
+            .furniture
+            .iter()
+            .filter(|f| f.level_id == level.id)
+        {
+            let (bw, bh, bd) = catalog
+                .iter()
+                .find(|c| c.id == item.catalog_item_id)
+                .map(|c| (c.default_width as f32, c.default_height as f32, c.default_depth as f32))
+                .unwrap_or((1.0, 0.8, 0.6));
+            let w = bw * (item.transform.scale_x as f32).max(0.1);
+            let h = bh * (item.transform.scale_y as f32).max(0.1);
+            let d = bd * (item.transform.scale_z as f32).max(0.1);
+            let col = match item.catalog_item_id.as_str() {
+                "cat-furn-sofa" => Color::srgb_u8(92, 118, 145),
+                "cat-furn-table" => Color::srgb_u8(168, 122, 74),
+                "cat-furn-bed" => Color::srgb_u8(215, 208, 198),
+                "cat-furn-cabinet" => Color::srgb_u8(135, 102, 72),
+                "cat-furn-kitchen" => Color::srgb_u8(225, 224, 218),
+                _ => Color::srgb_u8(150, 145, 138),
+            };
+            let mat = materials.add(StandardMaterial {
+                base_color: col,
+                perceptual_roughness: 0.65,
+                ..default()
+            });
+            let rot = Quat::from_euler(
+                EulerRot::YXZ,
+                item.transform.rot_y as f32,
+                item.transform.rot_x as f32,
+                item.transform.rot_z as f32,
+            );
+            commands.spawn((
+                SceneMesh3d,
+                Mesh3d(meshes.add(Cuboid::new(w, h, d))),
+                MeshMaterial3d(mat),
+                Transform::from_xyz(
+                    item.transform.pos_x as f32,
+                    level_elev + item.transform.pos_y as f32 + h * 0.5,
+                    item.transform.pos_z as f32,
+                )
+                .with_rotation(rot),
+            ));
         }
     }
 }

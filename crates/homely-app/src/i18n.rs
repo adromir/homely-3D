@@ -182,6 +182,9 @@ pub struct Strings {
     pub level_ghost_lower: &'static str,
     pub menu_export_svg: &'static str,
     pub view_dimensions: &'static str,
+    pub furn_rotation: &'static str,
+    pub furn_scale: &'static str,
+    pub furn_delete: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -358,6 +361,9 @@ static DE: Strings = Strings {
     level_ghost_lower: "Untergeschoss durchpausen",
     menu_export_svg: "2D-Plan als SVG (1:100)...",
     view_dimensions: "Bemaßung",
+    furn_rotation: "Drehung (°)",
+    furn_scale: "Skalierung (X/Y/Z)",
+    furn_delete: "Möbelstück löschen",
 };
 
 static EN: Strings = Strings {
@@ -527,4 +533,7 @@ static EN: Strings = Strings {
     level_ghost_lower: "Show Lower Level Ghost",
     menu_export_svg: "Export 2D SVG (1:100)...",
     view_dimensions: "Dimensions",
+    furn_rotation: "Rotation (°)",
+    furn_scale: "Scale (X/Y/Z)",
+    furn_delete: "Delete Furniture",
 };
