@@ -752,6 +752,17 @@ pub fn staircase_footprint_aabb(stair: &Staircase) -> (f64, f64, f64, f64) {
     (min_x, min_z, max_x, max_z)
 }
 
+/// Saved 3D camera viewpoint / walkthrough waypoint (FR-20).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CameraWaypoint {
+    pub id: String,
+    pub name: String,
+    pub focus: [f32; 3],
+    pub distance: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
 /// Kind of procedural 3D shape primitive (FR-16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -972,4 +983,6 @@ pub struct Project {
     pub roof: RoofSettings,
     #[serde(default)]
     pub shapes: Vec<ParametricShape>,
+    #[serde(default)]
+    pub camera_waypoints: Vec<CameraWaypoint>,
 }

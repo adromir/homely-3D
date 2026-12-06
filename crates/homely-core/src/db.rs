@@ -628,6 +628,7 @@ mod tests {
             staircases: Default::default(),
             roof: Default::default(),
             shapes: Default::default(),
+            camera_waypoints: Default::default(),
         };
 
         let mut conn = Connection::open_in_memory().unwrap();

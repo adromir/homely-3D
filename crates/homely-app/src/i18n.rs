@@ -218,6 +218,10 @@ pub struct Strings {
     pub shape_cone: &'static str,
     pub shape_sides: &'static str,
     pub shape_delete: &'static str,
+    pub cam_walkthrough_title: &'static str,
+    pub cam_add_wp: &'static str,
+    pub cam_play: &'static str,
+    pub cam_pause: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -430,6 +434,10 @@ static DE: Strings = Strings {
     shape_cone: "Kegel",
     shape_sides: "Seiten",
     shape_delete: "Form löschen",
+    cam_walkthrough_title: "Kamerafahrt & Wegpunkte",
+    cam_add_wp: "+ Wegpunkt",
+    cam_play: "▶ Abspielen",
+    cam_pause: "⏸ Pause",
 };
 
 static EN: Strings = Strings {
@@ -635,4 +643,8 @@ static EN: Strings = Strings {
     shape_cone: "Cone",
     shape_sides: "Sides",
     shape_delete: "Delete Shape",
+    cam_walkthrough_title: "Camera Walkthrough",
+    cam_add_wp: "+ Waypoint",
+    cam_play: "▶ Play",
+    cam_pause: "⏸ Pause",
 };

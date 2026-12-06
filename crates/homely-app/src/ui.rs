@@ -22,11 +22,11 @@ use homely_core::rooms::{
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::svg::export_level_svg;
 use homely_core::{
-    compute_staircase_steps, staircase_footprint_aabb, BuildingPreset, CatalogCategory, CatalogItem,
-    ExteriorArea, ExteriorMaterial, FloorZone, FurnitureItem, Level, Opening, OpeningType,
-    PaintStyle, ParametricShape, Pathway, PointType, RoofStyle, ShapeKind, StairStyle, Staircase,
-    SurfaceFinish, SurfaceTexture, TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint,
-    METERS_PER_FOOT,
+    compute_staircase_steps, staircase_footprint_aabb, BuildingPreset, CameraWaypoint,
+    CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone, FurnitureItem, Level,
+    Opening, OpeningType, PaintStyle, ParametricShape, Pathway, PointType, RoofStyle, ShapeKind,
+    StairStyle, Staircase, SurfaceFinish, SurfaceTexture, TerrainTexture, Transform3D, UnitSystem,
+    Wall, WallAnchorPoint, METERS_PER_FOOT,
 };
 use std::path::Path;
 
@@ -4037,6 +4037,58 @@ pub fn draw_preview_3d_overlay(
                     }
                 }
                 if roof_changed {
+                    editor.dirty_3d = true;
+                }
+
+                ui.separator();
+                ui.label(egui::RichText::new(s.cam_walkthrough_title).strong());
+                ui.horizontal(|ui| {
+                    if ui.button(s.cam_add_wp).clicked() {
+                        let (focus, distance, yaw, pitch) = viewer.current_camera;
+                        let id = editor.alloc_id("wp");
+                        let num = editor.project.camera_waypoints.len() + 1;
+                        editor.project.camera_waypoints.push(CameraWaypoint {
+                            id,
+                            name: format!("View {num}"),
+                            focus,
+                            distance,
+                            yaw,
+                            pitch,
+                        });
+                        editor.dirty_3d = true;
+                    }
+                    let can_play = editor.project.camera_waypoints.len() >= 2;
+                    if ui
+                        .add_enabled(
+                            can_play,
+                            egui::Button::new(if viewer.walkthrough_playing {
+                                s.cam_pause
+                            } else {
+                                s.cam_play
+                            }),
+                        )
+                        .clicked()
+                    {
+                        viewer.walkthrough_playing = !viewer.walkthrough_playing;
+                    }
+                });
+                let mut remove_wp: Option<usize> = None;
+                for (idx, wp) in editor.project.camera_waypoints.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.button(&wp.name).clicked() {
+                            viewer.jump_to_camera =
+                                Some((wp.focus, wp.distance, wp.yaw, wp.pitch));
+                        }
+                        if ui.small_button("×").clicked() {
+                            remove_wp = Some(idx);
+                        }
+                    });
+                }
+                if let Some(idx) = remove_wp {
+                    editor.project.camera_waypoints.remove(idx);
+                    if editor.project.camera_waypoints.len() < 2 {
+                        viewer.walkthrough_playing = false;
+                    }
                     editor.dirty_3d = true;
                 }
 

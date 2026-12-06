@@ -77,6 +77,10 @@ pub struct Viewer3dState {
     pub sun_intensity: f32,
     pub sun_shadows: bool,
     pub sky_preset: SkyPreset,
+    pub current_camera: ([f32; 3], f32, f32, f32),
+    pub jump_to_camera: Option<([f32; 3], f32, f32, f32)>,
+    pub walkthrough_playing: bool,
+    pub walkthrough_progress: f32,
 }
 
 impl Default for Viewer3dState {
@@ -100,6 +104,10 @@ impl Default for Viewer3dState {
             sun_intensity: 16_000.0,
             sun_shadows: true,
             sky_preset: SkyPreset::ClearDay,
+            current_camera: ([5.0, 1.0, 4.0], 12.0, 0.6, -0.55),
+            jump_to_camera: None,
+            walkthrough_playing: false,
+            walkthrough_progress: 0.0,
         }
     }
 }
@@ -1269,6 +1277,34 @@ fn update_3d_camera_and_visibility(
         mouse_wheel.clear();
     }
 
+    if let Some((focus, dist, yaw, pitch)) = state.jump_to_camera.take() {
+        state.walkthrough_playing = false;
+        orbit.focus = Vec3::from_array(focus);
+        orbit.distance = dist;
+        orbit.yaw = yaw;
+        orbit.pitch = pitch;
+    }
+
+    if state.walkthrough_playing && state.project.camera_waypoints.len() >= 2 {
+        let wp_len = state.project.camera_waypoints.len();
+        let segs = (wp_len - 1) as f32;
+        state.walkthrough_progress += time.delta_secs() * 0.25;
+        if state.walkthrough_progress >= segs {
+            state.walkthrough_progress = 0.0;
+        }
+        let wps = &state.project.camera_waypoints;
+        let idx = (state.walkthrough_progress.floor() as usize).min(wp_len - 2);
+        let t_raw = state.walkthrough_progress - idx as f32;
+        let t = t_raw * t_raw * (3.0 - 2.0 * t_raw); // smoothstep
+        let a = &wps[idx];
+        let b = &wps[idx + 1];
+        orbit.focus = Vec3::from_array(a.focus).lerp(Vec3::from_array(b.focus), t);
+        orbit.distance = a.distance + (b.distance - a.distance) * t;
+        orbit.yaw = a.yaw + (b.yaw - a.yaw) * t;
+        orbit.pitch = a.pitch + (b.pitch - a.pitch) * t;
+    }
+
+    state.current_camera = (orbit.focus.to_array(), orbit.distance, orbit.yaw, orbit.pitch);
     *transform = orbit.transform();
 }
 
