@@ -1,8 +1,8 @@
 //! Command pattern and undo/redo transaction history for [`Project`].
 
 use crate::{
-    CoreError, FloorZone, FurnitureItem, Level, Opening, Project, SurfaceFinish, Wall,
-    WallAnchorPoint,
+    CoreError, ExteriorArea, FloorZone, FurnitureItem, Level, Opening, Pathway, Project,
+    SurfaceFinish, Wall, WallAnchorPoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +60,16 @@ pub enum ProjectCommand {
     RemoveFloorZone {
         zone_id: String,
     },
+    AddExteriorArea(ExteriorArea),
+    UpdateExteriorArea(ExteriorArea),
+    RemoveExteriorArea {
+        area_id: String,
+    },
+    AddPathway(Pathway),
+    UpdatePathway(Pathway),
+    RemovePathway {
+        path_id: String,
+    },
     AddOpening(Opening),
     UpdateOpening(Opening),
     RemoveOpening {
@@ -108,6 +118,12 @@ impl ProjectCommand {
             Self::AddFloorZone(z) => format!("Add Floor Zone {}", z.name),
             Self::UpdateFloorZone(z) => format!("Edit Floor Zone {}", z.name),
             Self::RemoveFloorZone { zone_id } => format!("Remove Floor Zone {zone_id}"),
+            Self::AddExteriorArea(a) => format!("Add Exterior Area {}", a.name),
+            Self::UpdateExteriorArea(a) => format!("Edit Exterior Area {}", a.name),
+            Self::RemoveExteriorArea { area_id } => format!("Remove Exterior Area {area_id}"),
+            Self::AddPathway(p) => format!("Add Pathway {}", p.name),
+            Self::UpdatePathway(p) => format!("Edit Pathway {}", p.name),
+            Self::RemovePathway { path_id } => format!("Remove Pathway {path_id}"),
             Self::AddOpening(o) => format!("Add Opening {}", o.id),
             Self::UpdateOpening(o) => format!("Edit Opening {}", o.id),
             Self::RemoveOpening { opening_id } => format!("Remove Opening {opening_id}"),
@@ -355,6 +371,78 @@ impl ProjectCommand {
                     })?;
                 let removed = project.floor_zones.remove(idx);
                 Ok(Self::AddFloorZone(removed))
+            }
+            Self::AddExteriorArea(area) => {
+                if project.exterior_areas.iter().any(|a| a.id == area.id) {
+                    return Err(CoreError::DuplicateId {
+                        kind: "exterior_area",
+                        id: area.id.clone(),
+                    });
+                }
+                project.exterior_areas.push(area.clone());
+                Ok(Self::RemoveExteriorArea {
+                    area_id: area.id.clone(),
+                })
+            }
+            Self::UpdateExteriorArea(area) => {
+                let existing = project
+                    .exterior_areas
+                    .iter_mut()
+                    .find(|a| a.id == area.id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "exterior_area",
+                        id: area.id.clone(),
+                    })?;
+                let prev = std::mem::replace(existing, area.clone());
+                Ok(Self::UpdateExteriorArea(prev))
+            }
+            Self::RemoveExteriorArea { area_id } => {
+                let idx = project
+                    .exterior_areas
+                    .iter()
+                    .position(|a| a.id == *area_id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "exterior_area",
+                        id: area_id.clone(),
+                    })?;
+                let removed = project.exterior_areas.remove(idx);
+                Ok(Self::AddExteriorArea(removed))
+            }
+            Self::AddPathway(path) => {
+                if project.pathways.iter().any(|p| p.id == path.id) {
+                    return Err(CoreError::DuplicateId {
+                        kind: "pathway",
+                        id: path.id.clone(),
+                    });
+                }
+                project.pathways.push(path.clone());
+                Ok(Self::RemovePathway {
+                    path_id: path.id.clone(),
+                })
+            }
+            Self::UpdatePathway(path) => {
+                let existing = project
+                    .pathways
+                    .iter_mut()
+                    .find(|p| p.id == path.id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "pathway",
+                        id: path.id.clone(),
+                    })?;
+                let prev = std::mem::replace(existing, path.clone());
+                Ok(Self::UpdatePathway(prev))
+            }
+            Self::RemovePathway { path_id } => {
+                let idx = project
+                    .pathways
+                    .iter()
+                    .position(|p| p.id == *path_id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "pathway",
+                        id: path_id.clone(),
+                    })?;
+                let removed = project.pathways.remove(idx);
+                Ok(Self::AddPathway(removed))
             }
             Self::AddOpening(opening) => {
                 ensure_exists(&project.walls, &opening.wall_id, |w| &w.id, "wall")?;

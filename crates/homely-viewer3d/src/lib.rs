@@ -14,8 +14,8 @@ use homely_core::geometry::{
 };
 use homely_core::rooms::{detect_rooms, point_in_polygon, room_signature, triangulate_polygon};
 use homely_core::{
-    sample_terrain_height, Opening, OpeningType, PaintStyle, Project, SurfaceFinish,
-    SurfaceTexture, TerrainSettings, TerrainTexture,
+    sample_terrain_height, ExteriorMaterial, Opening, OpeningType, PaintStyle, Project,
+    SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
 };
 
 /// Bevy plugin that spawns the `Homely 3D — 3D Viewer` window and keeps 3D geometry in sync.
@@ -257,6 +257,83 @@ fn rebuild_3d_scene(
         perceptual_roughness: 0.92,
         ..default()
     });
+
+    // Exterior areas (patios, terraces, parking lots)
+    for area in &state.project.exterior_areas {
+        let mut poly = tessellate_anchors(&area.anchors, true, 0.02);
+        if poly.len() > 3 {
+            if let (Some(first), Some(last)) = (poly.first(), poly.last()) {
+                if ((first.x - last.x).powi(2) + (first.y - last.y).powi(2)) < 1e-8 {
+                    poly.pop();
+                }
+            }
+        }
+        let tris = triangulate_polygon(&poly);
+        if tris.is_empty() {
+            continue;
+        }
+        let mut min_h = f32::MAX;
+        let mut max_h = f32::MIN;
+        for p in &poly {
+            let h = sample_terrain_height(&state.project.terrain, p.x, p.y) as f32;
+            min_h = min_h.min(h);
+            max_h = max_h.max(h);
+        }
+        let top_y = max_h + area.elevation_offset_m.max(0.02);
+        let bot_y = (min_h - 0.15).min(top_y - 0.08);
+        let mat = create_exterior_material(area.material, area.color, &mut images, &mut materials);
+
+        let positions: Vec<[f32; 3]> = poly.iter().map(|p| [p.x as f32, top_y, p.y as f32]).collect();
+        let uvs: Vec<[f32; 2]> = poly
+            .iter()
+            .map(|p| [(p.x as f32) * 0.5, (p.y as f32) * 0.5])
+            .collect();
+        let mut indices = Vec::with_capacity(tris.len() * 3);
+        for tri in tris {
+            indices.extend_from_slice(&[tri[0] as u32, tri[2] as u32, tri[1] as u32]);
+        }
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        mesh.insert_indices(Indices::U32(indices));
+        mesh.duplicate_vertices();
+        mesh.compute_flat_normals();
+        commands.spawn((
+            SceneMesh3d,
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(mat),
+            Transform::IDENTITY,
+        ));
+        if let Some(skirt) = build_room_foundation_mesh(&poly, bot_y, top_y) {
+            commands.spawn((
+                SceneMesh3d,
+                Mesh3d(meshes.add(skirt)),
+                MeshMaterial3d(foundation_mat.clone()),
+                Transform::IDENTITY,
+            ));
+        }
+    }
+
+    // Pathways & driveways conforming to terrain height
+    for path in &state.project.pathways {
+        let line = tessellate_anchors(&path.anchors, false, 0.02);
+        if line.len() < 2 {
+            continue;
+        }
+        if let Some(pmesh) = build_pathway_mesh(&line, path.width, &state.project.terrain) {
+            let mat =
+                create_exterior_material(path.material, path.color, &mut images, &mut materials);
+            commands.spawn((
+                SceneMesh3d,
+                Mesh3d(meshes.add(pmesh)),
+                MeshMaterial3d(mat),
+                Transform::IDENTITY,
+            ));
+        }
+    }
 
     let selected_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.45, 0.72, 0.95),
@@ -1411,4 +1488,103 @@ fn build_room_foundation_mesh(poly: &[CoreVec2], y_bot: f32, y_top: f32) -> Opti
     mesh.duplicate_vertices();
     mesh.compute_flat_normals();
     Some(mesh)
+}
+
+fn build_pathway_mesh(
+    line: &[CoreVec2],
+    width: f64,
+    terrain: &TerrainSettings,
+) -> Option<Mesh> {
+    if line.len() < 2 {
+        return None;
+    }
+    let hw = width.max(0.2) * 0.5;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut dist_acc = 0.0_f32;
+    let mut prev_pair: Option<(CoreVec2, CoreVec2, f32, f32, f32)> = None;
+
+    for i in 0..line.len() {
+        let p = line[i];
+        let dir = if i == 0 {
+            CoreVec2::new(line[1].x - p.x, line[1].y - p.y)
+        } else if i + 1 == line.len() {
+            CoreVec2::new(p.x - line[i - 1].x, p.y - line[i - 1].y)
+        } else {
+            CoreVec2::new(line[i + 1].x - line[i - 1].x, line[i + 1].y - line[i - 1].y)
+        };
+        let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
+        if len < 1e-9 {
+            continue;
+        }
+        let nx = -dir.y / len;
+        let nz = dir.x / len;
+        let l = CoreVec2::new(p.x + nx * hw, p.y + nz * hw);
+        let r = CoreVec2::new(p.x - nx * hw, p.y - nz * hw);
+        let hl = sample_terrain_height(terrain, l.x, l.y) as f32 + 0.035;
+        let hr = sample_terrain_height(terrain, r.x, r.y) as f32 + 0.035;
+
+        if i > 0 {
+            let seg = ((p.x - line[i - 1].x).powi(2) + (p.y - line[i - 1].y).powi(2)).sqrt();
+            dist_acc += seg as f32;
+        }
+
+        if let Some((pl, pr, phl, phr, pu)) = prev_pair {
+            let base = positions.len() as u32;
+            positions.extend_from_slice(&[
+                [pl.x as f32, phl, pl.y as f32],
+                [l.x as f32, hl, l.y as f32],
+                [r.x as f32, hr, r.y as f32],
+                [pr.x as f32, phr, pr.y as f32],
+            ]);
+            uvs.extend_from_slice(&[
+                [0.0, pu * 0.5],
+                [0.0, dist_acc * 0.5],
+                [1.0, dist_acc * 0.5],
+                [1.0, pu * 0.5],
+            ]);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        prev_pair = Some((l, r, hl, hr, dist_acc));
+    }
+
+    if indices.is_empty() {
+        return None;
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh.duplicate_vertices();
+    mesh.compute_flat_normals();
+    Some(mesh)
+}
+
+fn create_exterior_material(
+    mat: ExteriorMaterial,
+    color: [u8; 3],
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+) -> Handle<StandardMaterial> {
+    let finish = SurfaceFinish {
+        texture: match mat {
+            ExteriorMaterial::PavingStones => SurfaceTexture::Brick,
+            ExteriorMaterial::Asphalt => SurfaceTexture::Plaster,
+            ExteriorMaterial::WoodDeck => SurfaceTexture::WoodPlanks,
+            ExteriorMaterial::Gravel => SurfaceTexture::Plaster,
+            ExteriorMaterial::Concrete => SurfaceTexture::Concrete,
+            ExteriorMaterial::Tiles => SurfaceTexture::Tile,
+        },
+        secondary_texture: None,
+        paint_style: PaintStyle::Solid,
+        primary_color: color,
+        secondary_color: color,
+        trim_width_m: 0.12,
+    };
+    create_finish_material(&finish, 2.5, true, images, materials)
 }

@@ -3,7 +3,7 @@
 use crate::i18n::{tr, Lang};
 use crate::state::{
     corner, BuildingDragState, ContextMenuKind, ContextMenuState, DragAnchorState, DragHandleKind,
-    EditorState, ProjectDialogState, ToolMode,
+    EditorState, PolyEditTarget, ProjectDialogState, ToolMode,
 };
 use crate::theme::{self, apply_native_theme, dock_style, load_logo_texture};
 use bevy::app::AppExit;
@@ -21,9 +21,9 @@ use homely_core::rooms::{
 };
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::{
-    BuildingPreset, CatalogCategory, CatalogItem, FloorZone, Opening, OpeningType, PaintStyle,
-    PointType, SurfaceFinish, SurfaceTexture, TerrainTexture, UnitSystem, Wall, WallAnchorPoint,
-    METERS_PER_FOOT,
+    BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone,
+    Opening, OpeningType, PaintStyle, Pathway, PointType, SurfaceFinish, SurfaceTexture,
+    TerrainTexture, UnitSystem, Wall, WallAnchorPoint, METERS_PER_FOOT,
 };
 use std::path::Path;
 
@@ -120,6 +120,7 @@ pub fn draw_dock_ui(
     } else if esc_key {
         editor.active_draw_from = None;
         editor.floor_zone_points.clear();
+        editor.exterior_draw_points.clear();
         editor.context_menu = None;
     }
 
@@ -333,6 +334,39 @@ pub fn draw_dock_ui(
             {
                 editor.tool_mode = ToolMode::DrawFloorZone;
                 editor.active_draw_from = None;
+                editor.exterior_draw_points.clear();
+            }
+            ui.add_space(3.0);
+
+            if tool_button(
+                ui,
+                ToolIcon::ExtArea,
+                s.tool_ext_area,
+                editor.tool_mode == ToolMode::DrawExteriorArea,
+                true,
+            )
+            .clicked()
+            {
+                editor.tool_mode = ToolMode::DrawExteriorArea;
+                editor.active_draw_from = None;
+                editor.floor_zone_points.clear();
+                editor.exterior_draw_points.clear();
+            }
+            ui.add_space(3.0);
+
+            if tool_button(
+                ui,
+                ToolIcon::PathRoad,
+                s.tool_pathway,
+                editor.tool_mode == ToolMode::DrawPathway,
+                true,
+            )
+            .clicked()
+            {
+                editor.tool_mode = ToolMode::DrawPathway;
+                editor.active_draw_from = None;
+                editor.floor_zone_points.clear();
+                editor.exterior_draw_points.clear();
             }
             ui.add_space(8.0);
             ui.separator();
@@ -676,6 +710,91 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
     }
 
     // Existing walls (neighbor-aware mitered corners)
+    // Exterior areas (patios, parking lots, terraces)
+    for area in &editor.project.exterior_areas {
+        if area.anchors.len() < 3 {
+            continue;
+        }
+        let mut poly = tessellate_anchors(&area.anchors, true, 0.01);
+        if poly.len() > 3 {
+            if let (Some(first), Some(last)) = (poly.first(), poly.last()) {
+                if ((first.x - last.x).powi(2) + (first.y - last.y).powi(2)) < 1e-8 {
+                    poly.pop();
+                }
+            }
+        }
+        let is_sel = editor.selected_exterior_area_id.as_deref() == Some(&area.id);
+        let fill = egui::Color32::from_rgba_unmultiplied(
+            area.color[0],
+            area.color[1],
+            area.color[2],
+            if is_sel { 135 } else { 85 },
+        );
+        let tris = triangulate_polygon(&poly);
+        if !tris.is_empty() {
+            let mut mesh = egui::Mesh::default();
+            for p in &poly {
+                mesh.colored_vertex(world_to_screen(p.x, p.y), fill);
+            }
+            for tri in tris {
+                mesh.add_triangle(tri[0] as u32, tri[1] as u32, tri[2] as u32);
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        let screen_pts: Vec<egui::Pos2> =
+            poly.iter().map(|p| world_to_screen(p.x, p.y)).collect();
+        let stroke = if is_sel {
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(100, 200, 255))
+        } else {
+            egui::Stroke::new(1.2, egui::Color32::from_rgba_unmultiplied(210, 215, 225, 160))
+        };
+        painter.add(egui::Shape::closed_line(screen_pts, stroke));
+        if is_sel {
+            draw_poly_handles_2d(&painter, &area.anchors, &world_to_screen);
+        }
+        let cx = poly.iter().map(|p| p.x).sum::<f64>() / poly.len().max(1) as f64;
+        let cy = poly.iter().map(|p| p.y).sum::<f64>() / poly.len().max(1) as f64;
+        painter.text(
+            world_to_screen(cx, cy),
+            egui::Align2::CENTER_CENTER,
+            &area.name,
+            egui::FontId::proportional(11.0),
+            egui::Color32::from_rgba_unmultiplied(240, 244, 250, 220),
+        );
+    }
+
+    // Pathways & driveways
+    for path in &editor.project.pathways {
+        if path.anchors.len() < 2 {
+            continue;
+        }
+        let line = tessellate_anchors(&path.anchors, false, 0.01);
+        if line.len() < 2 {
+            continue;
+        }
+        let is_sel = editor.selected_pathway_id.as_deref() == Some(&path.id);
+        let screen_pts: Vec<egui::Pos2> =
+            line.iter().map(|p| world_to_screen(p.x, p.y)).collect();
+        let width_px = (path.width as f32 * zoom).max(4.0);
+        let road_col = egui::Color32::from_rgba_unmultiplied(
+            path.color[0],
+            path.color[1],
+            path.color[2],
+            if is_sel { 185 } else { 130 },
+        );
+        painter.add(egui::Shape::line(
+            screen_pts.clone(),
+            egui::Stroke::new(width_px, road_col),
+        ));
+        if is_sel {
+            painter.add(egui::Shape::line(
+                screen_pts,
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(100, 200, 255)),
+            ));
+            draw_poly_handles_2d(&painter, &path.anchors, &world_to_screen);
+        }
+    }
+
     // Custom poly-Bezier floor zones on active level
     for zone in editor
         .project
@@ -1026,6 +1145,39 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
         );
     }
 
+    if !editor.exterior_draw_points.is_empty() {
+        let pts_screen: Vec<egui::Pos2> = editor
+            .exterior_draw_points
+            .iter()
+            .map(|&(x, y)| world_to_screen(x, y))
+            .collect();
+        let line_col = egui::Color32::from_rgb(110, 215, 165);
+        for pair in pts_screen.windows(2) {
+            painter.line_segment([pair[0], pair[1]], egui::Stroke::new(2.0, line_col));
+        }
+        for (i, sp) in pts_screen.iter().enumerate() {
+            painter.circle_filled(
+                *sp,
+                if i == 0 && editor.tool_mode == ToolMode::DrawExteriorArea { 6.0 } else { 4.5 },
+                if i == 0 && editor.tool_mode == ToolMode::DrawExteriorArea {
+                    egui::Color32::LIGHT_GREEN
+                } else {
+                    line_col
+                },
+            );
+        }
+        if let Some(pos) = pointer_pos {
+            let (wx, wy) = screen_to_world(pos);
+            let (sx, sy, _) = snap_point_for_draw(wx, wy, editor);
+            if let Some(&last) = pts_screen.last() {
+                painter.line_segment(
+                    [last, world_to_screen(sx, sy)],
+                    egui::Stroke::new(1.5, line_col),
+                );
+            }
+        }
+    }
+
     if !editor.floor_zone_points.is_empty() {
         let pts_screen: Vec<egui::Pos2> = editor
             .floor_zone_points
@@ -1105,8 +1257,22 @@ fn handle_2d_input(
         )
     });
 
-    // Right-click exits building/floor-zone drawing if active, otherwise opens context menu on point or wall
+    // Right-click exits building/floor-zone/exterior drawing if active, otherwise opens context menu on point or wall
     if response.hovered() && secondary_clicked {
+        if !editor.exterior_draw_points.is_empty() {
+            if editor.tool_mode == ToolMode::DrawExteriorArea
+                && editor.exterior_draw_points.len() >= 3
+            {
+                finish_exterior_area(editor);
+            } else if editor.tool_mode == ToolMode::DrawPathway
+                && editor.exterior_draw_points.len() >= 2
+            {
+                finish_pathway(editor);
+            } else {
+                editor.exterior_draw_points.clear();
+            }
+            return;
+        }
         if !editor.floor_zone_points.is_empty() {
             if editor.floor_zone_points.len() >= 3 {
                 finish_floor_zone_polygon(editor);
@@ -1175,6 +1341,23 @@ fn handle_2d_input(
             if alt_held || editor.tool_mode == ToolMode::MarqueeSelect {
                 let (wx, wy) = screen_to_world(pos);
                 editor.selection_box = Some(((wx, wy), (wx, wy)));
+                return;
+            }
+            if editor.tool_mode == ToolMode::DrawExteriorArea
+                || editor.tool_mode == ToolMode::DrawPathway
+            {
+                let (wx, wy) = screen_to_world(pos);
+                if editor.tool_mode == ToolMode::DrawExteriorArea
+                    && editor.exterior_draw_points.len() >= 3
+                {
+                    let first = editor.exterior_draw_points[0];
+                    if world_to_screen(first.0, first.1).distance(pos) <= 14.0 {
+                        finish_exterior_area(editor);
+                        return;
+                    }
+                }
+                let (sx, sy, _) = snap_point_for_draw(wx, wy, editor);
+                editor.exterior_draw_points.push((sx, sy));
                 return;
             }
             if editor.tool_mode == ToolMode::DrawFloorZone {
@@ -1275,38 +1458,12 @@ fn handle_2d_input(
                     editor.selected_anchor_index = None;
                     editor.selected_opening_id = None;
                     editor.selected_floor_zone_id = None;
+                    editor.selected_exterior_area_id = None;
+                    editor.selected_pathway_id = None;
                     editor.dirty_3d = true;
                     editor.status = format!("Selected {wid}.");
-                } else if let Some((zid, v_idx, kind)) = editor
-                    .selected_floor_zone_id
-                    .as_ref()
-                    .and_then(|zid| {
-                        editor
-                            .project
-                            .floor_zones
-                            .iter()
-                            .find(|z| z.id == *zid)
-                            .and_then(|z| {
-                                for (i, a) in z.anchors.iter().enumerate() {
-                                    if let (Some(ix), Some(iy)) = (a.handle_in_x, a.handle_in_y) {
-                                        if world_to_screen(ix, iy).distance(pos) <= 10.0 {
-                                            return Some((z.id.clone(), i, DragHandleKind::HandleIn));
-                                        }
-                                    }
-                                    if let (Some(ox), Some(oy)) = (a.handle_out_x, a.handle_out_y) {
-                                        if world_to_screen(ox, oy).distance(pos) <= 10.0 {
-                                            return Some((z.id.clone(), i, DragHandleKind::HandleOut));
-                                        }
-                                    }
-                                    if world_to_screen(a.pos_x, a.pos_y).distance(pos) <= 10.0 {
-                                        return Some((z.id.clone(), i, DragHandleKind::Anchor));
-                                    }
-                                }
-                                None
-                            })
-                    })
-                {
-                    editor.dragging_floor_zone_handle = Some((zid, v_idx, kind));
+                } else if let Some(hit) = hit_test_selected_poly_handle(editor, pos, world_to_screen) {
+                    editor.dragging_poly_handle = Some(hit);
                     return;
                 } else if let Some(zid) = editor
                     .project
@@ -1323,13 +1480,61 @@ fn handle_2d_input(
                     .map(|z| z.id.clone())
                 {
                     editor.selected_floor_zone_id = Some(zid.clone());
+                    editor.selected_exterior_area_id = None;
+                    editor.selected_pathway_id = None;
                     editor.selected_wall_id = None;
                     editor.selected_anchor_index = None;
                     editor.selected_opening_id = None;
                     editor.selected_room_sig = None;
                     editor.status = format!("Selected floor zone {zid}.");
+                } else if let Some(aid) = editor
+                    .project
+                    .exterior_areas
+                    .iter()
+                    .rev()
+                    .find(|a| {
+                        if a.anchors.len() < 3 {
+                            return false;
+                        }
+                        let poly = tessellate_anchors(&a.anchors, true, 0.02);
+                        point_in_polygon(homely_core::geometry::Vec2::new(wx, wy), &poly)
+                    })
+                    .map(|a| a.id.clone())
+                {
+                    editor.selected_exterior_area_id = Some(aid.clone());
+                    editor.selected_floor_zone_id = None;
+                    editor.selected_pathway_id = None;
+                    editor.selected_wall_id = None;
+                    editor.selected_anchor_index = None;
+                    editor.selected_opening_id = None;
+                    editor.selected_room_sig = None;
+                    editor.status = format!("Selected exterior area {aid}.");
+                } else if let Some(pid) = editor
+                    .project
+                    .pathways
+                    .iter()
+                    .rev()
+                    .find(|p| {
+                        let line = tessellate_anchors(&p.anchors, false, 0.02);
+                        line.windows(2).any(|w| {
+                            point_to_segment_dist(wx, wy, w[0].x, w[0].y, w[1].x, w[1].y)
+                                <= p.width * 0.5 + 0.15
+                        })
+                    })
+                    .map(|p| p.id.clone())
+                {
+                    editor.selected_pathway_id = Some(pid.clone());
+                    editor.selected_floor_zone_id = None;
+                    editor.selected_exterior_area_id = None;
+                    editor.selected_wall_id = None;
+                    editor.selected_anchor_index = None;
+                    editor.selected_opening_id = None;
+                    editor.selected_room_sig = None;
+                    editor.status = format!("Selected pathway {pid}.");
                 } else {
                     editor.selected_floor_zone_id = None;
+                    editor.selected_exterior_area_id = None;
+                    editor.selected_pathway_id = None;
                     editor.selected_group_wall_ids.clear();
                     editor.selected_group_furniture_ids.clear();
                 }
@@ -1339,54 +1544,43 @@ fn handle_2d_input(
         }
     }
 
-    // Active floor zone anchor / Bezier handle drag
-    if let Some((zid, v_idx, kind)) = editor.dragging_floor_zone_handle.clone() {
+    // Active poly-Bezier handle drag (FloorZone / ExteriorArea / Pathway)
+    if let Some((target, v_idx, kind)) = editor.dragging_poly_handle.clone() {
         if primary_down {
             if let Some(pos) = pointer_pos {
                 let (wx, wy) = screen_to_world(pos);
                 let sx = snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width);
                 let sy = snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height);
-                if let Some(zone) = editor.project.floor_zones.iter_mut().find(|z| z.id == zid) {
-                    if let Some(a) = zone.anchors.get_mut(v_idx) {
-                        match kind {
-                            DragHandleKind::Anchor => {
-                                let dx = sx - a.pos_x;
-                                let dy = sy - a.pos_y;
-                                a.pos_x = sx;
-                                a.pos_y = sy;
-                                if let (Some(ix), Some(iy)) = (a.handle_in_x, a.handle_in_y) {
-                                    a.handle_in_x = Some(ix + dx);
-                                    a.handle_in_y = Some(iy + dy);
-                                }
-                                if let (Some(ox), Some(oy)) = (a.handle_out_x, a.handle_out_y) {
-                                    a.handle_out_x = Some(ox + dx);
-                                    a.handle_out_y = Some(oy + dy);
-                                }
-                            }
-                            DragHandleKind::HandleIn => {
-                                a.handle_in_x = Some(wx);
-                                a.handle_in_y = Some(wy);
-                                if a.point_type == PointType::Smooth {
-                                    a.handle_out_x = Some(2.0 * a.pos_x - wx);
-                                    a.handle_out_y = Some(2.0 * a.pos_y - wy);
-                                }
-                            }
-                            DragHandleKind::HandleOut => {
-                                a.handle_out_x = Some(wx);
-                                a.handle_out_y = Some(wy);
-                                if a.point_type == PointType::Smooth {
-                                    a.handle_in_x = Some(2.0 * a.pos_x - wx);
-                                    a.handle_in_y = Some(2.0 * a.pos_y - wy);
-                                }
-                            }
-                        }
+                let anchors_opt = match &target {
+                    PolyEditTarget::FloorZone(id) => editor
+                        .project
+                        .floor_zones
+                        .iter_mut()
+                        .find(|z| z.id == *id)
+                        .map(|z| &mut z.anchors),
+                    PolyEditTarget::ExteriorArea(id) => editor
+                        .project
+                        .exterior_areas
+                        .iter_mut()
+                        .find(|a| a.id == *id)
+                        .map(|a| &mut a.anchors),
+                    PolyEditTarget::Pathway(id) => editor
+                        .project
+                        .pathways
+                        .iter_mut()
+                        .find(|p| p.id == *id)
+                        .map(|p| &mut p.anchors),
+                };
+                if let Some(anchors) = anchors_opt {
+                    if let Some(a) = anchors.get_mut(v_idx) {
+                        apply_poly_handle_drag(a, kind, sx, sy, wx, wy);
                         editor.dirty_3d = true;
                     }
                 }
             }
             return;
         } else {
-            editor.dragging_floor_zone_handle = None;
+            editor.dragging_poly_handle = None;
             return;
         }
     }
@@ -2008,6 +2202,179 @@ fn delete_selected_point(editor: &mut EditorState) {
     }
 }
 
+fn draw_poly_handles_2d(
+    painter: &egui::Painter,
+    anchors: &[WallAnchorPoint],
+    world_to_screen: &impl Fn(f64, f64) -> egui::Pos2,
+) {
+    for a in anchors {
+        let ap = world_to_screen(a.pos_x, a.pos_y);
+        if let (Some(ix), Some(iy)) = (a.handle_in_x, a.handle_in_y) {
+            let hp = world_to_screen(ix, iy);
+            painter.line_segment(
+                [ap, hp],
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(220, 130, 230)),
+            );
+            painter.circle_filled(hp, 4.5, egui::Color32::from_rgb(220, 130, 230));
+        }
+        if let (Some(ox), Some(oy)) = (a.handle_out_x, a.handle_out_y) {
+            let hp = world_to_screen(ox, oy);
+            painter.line_segment(
+                [ap, hp],
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(220, 130, 230)),
+            );
+            painter.circle_filled(hp, 4.5, egui::Color32::from_rgb(220, 130, 230));
+        }
+        painter.circle_filled(ap, 5.0, egui::Color32::from_rgb(100, 200, 255));
+    }
+}
+
+fn hit_test_anchors(
+    anchors: &[WallAnchorPoint],
+    pos: egui::Pos2,
+    world_to_screen: &impl Fn(f64, f64) -> egui::Pos2,
+) -> Option<(usize, DragHandleKind)> {
+    for (i, a) in anchors.iter().enumerate() {
+        if let (Some(ix), Some(iy)) = (a.handle_in_x, a.handle_in_y) {
+            if world_to_screen(ix, iy).distance(pos) <= 10.0 {
+                return Some((i, DragHandleKind::HandleIn));
+            }
+        }
+        if let (Some(ox), Some(oy)) = (a.handle_out_x, a.handle_out_y) {
+            if world_to_screen(ox, oy).distance(pos) <= 10.0 {
+                return Some((i, DragHandleKind::HandleOut));
+            }
+        }
+        if world_to_screen(a.pos_x, a.pos_y).distance(pos) <= 10.0 {
+            return Some((i, DragHandleKind::Anchor));
+        }
+    }
+    None
+}
+
+fn hit_test_selected_poly_handle(
+    editor: &EditorState,
+    pos: egui::Pos2,
+    world_to_screen: &impl Fn(f64, f64) -> egui::Pos2,
+) -> Option<(PolyEditTarget, usize, DragHandleKind)> {
+    if let Some(zid) = &editor.selected_floor_zone_id {
+        if let Some(z) = editor.project.floor_zones.iter().find(|z| z.id == *zid) {
+            if let Some((i, k)) = hit_test_anchors(&z.anchors, pos, world_to_screen) {
+                return Some((PolyEditTarget::FloorZone(zid.clone()), i, k));
+            }
+        }
+    }
+    if let Some(aid) = &editor.selected_exterior_area_id {
+        if let Some(a) = editor.project.exterior_areas.iter().find(|a| a.id == *aid) {
+            if let Some((i, k)) = hit_test_anchors(&a.anchors, pos, world_to_screen) {
+                return Some((PolyEditTarget::ExteriorArea(aid.clone()), i, k));
+            }
+        }
+    }
+    if let Some(pid) = &editor.selected_pathway_id {
+        if let Some(p) = editor.project.pathways.iter().find(|p| p.id == *pid) {
+            if let Some((i, k)) = hit_test_anchors(&p.anchors, pos, world_to_screen) {
+                return Some((PolyEditTarget::Pathway(pid.clone()), i, k));
+            }
+        }
+    }
+    None
+}
+
+fn apply_poly_handle_drag(
+    a: &mut WallAnchorPoint,
+    kind: DragHandleKind,
+    sx: f64,
+    sy: f64,
+    wx: f64,
+    wy: f64,
+) {
+    match kind {
+        DragHandleKind::Anchor => {
+            let dx = sx - a.pos_x;
+            let dy = sy - a.pos_y;
+            a.pos_x = sx;
+            a.pos_y = sy;
+            if let (Some(ix), Some(iy)) = (a.handle_in_x, a.handle_in_y) {
+                a.handle_in_x = Some(ix + dx);
+                a.handle_in_y = Some(iy + dy);
+            }
+            if let (Some(ox), Some(oy)) = (a.handle_out_x, a.handle_out_y) {
+                a.handle_out_x = Some(ox + dx);
+                a.handle_out_y = Some(oy + dy);
+            }
+        }
+        DragHandleKind::HandleIn => {
+            a.handle_in_x = Some(wx);
+            a.handle_in_y = Some(wy);
+            if a.point_type == PointType::Smooth {
+                a.handle_out_x = Some(2.0 * a.pos_x - wx);
+                a.handle_out_y = Some(2.0 * a.pos_y - wy);
+            }
+        }
+        DragHandleKind::HandleOut => {
+            a.handle_out_x = Some(wx);
+            a.handle_out_y = Some(wy);
+            if a.point_type == PointType::Smooth {
+                a.handle_in_x = Some(2.0 * a.pos_x - wx);
+                a.handle_in_y = Some(2.0 * a.pos_y - wy);
+            }
+        }
+    }
+}
+
+fn finish_exterior_area(editor: &mut EditorState) {
+    let pts = std::mem::take(&mut editor.exterior_draw_points);
+    if pts.len() < 3 {
+        return;
+    }
+    let id = editor.alloc_id("extarea");
+    let num = editor.project.exterior_areas.len() + 1;
+    let anchors: Vec<WallAnchorPoint> = pts
+        .into_iter()
+        .map(|(x, y)| {
+            let aid = editor.alloc_id("exa");
+            corner(&aid, x, y)
+        })
+        .collect();
+    let area = ExteriorArea {
+        id: id.clone(),
+        name: format!("Area {num}"),
+        anchors,
+        material: ExteriorMaterial::PavingStones,
+        color: [175, 170, 162],
+        elevation_offset_m: 0.04,
+    };
+    editor.execute_cmd(ProjectCommand::AddExteriorArea(area));
+    editor.selected_exterior_area_id = Some(id);
+}
+
+fn finish_pathway(editor: &mut EditorState) {
+    let pts = std::mem::take(&mut editor.exterior_draw_points);
+    if pts.len() < 2 {
+        return;
+    }
+    let id = editor.alloc_id("path");
+    let num = editor.project.pathways.len() + 1;
+    let anchors: Vec<WallAnchorPoint> = pts
+        .into_iter()
+        .map(|(x, y)| {
+            let aid = editor.alloc_id("pa");
+            corner(&aid, x, y)
+        })
+        .collect();
+    let path = Pathway {
+        id: id.clone(),
+        name: format!("Path {num}"),
+        anchors,
+        width: 1.4,
+        material: ExteriorMaterial::Gravel,
+        color: [160, 156, 148],
+    };
+    editor.execute_cmd(ProjectCommand::AddPathway(path));
+    editor.selected_pathway_id = Some(id);
+}
+
 fn finish_floor_zone_polygon(editor: &mut EditorState) {
     let pts = std::mem::take(&mut editor.floor_zone_points);
     if pts.len() < 3 {
@@ -2371,6 +2738,8 @@ enum ToolIcon {
     DrawPen,
     MarqueeRect,
     FloorRect,
+    ExtArea,
+    PathRoad,
     Trash,
     Cross,
 }
@@ -2473,6 +2842,16 @@ fn draw_vector_icon(p: &egui::Painter, r: egui::Rect, icon: ToolIcon, color: egu
             p.rect_stroke(r_box, 1.0, s, egui::StrokeKind::Inside);
             p.line_segment([pt(0.50, 0.22), pt(0.50, 0.78)], egui::Stroke::new(1.0, color));
             p.line_segment([pt(0.18, 0.50), pt(0.82, 0.50)], egui::Stroke::new(1.0, color));
+        }
+        ToolIcon::ExtArea => {
+            let pts = vec![pt(0.20, 0.28), pt(0.75, 0.20), pt(0.85, 0.75), pt(0.25, 0.80)];
+            p.add(egui::Shape::convex_polygon(pts.clone(), color.linear_multiply(0.28), s));
+        }
+        ToolIcon::PathRoad => {
+            p.line_segment([pt(0.18, 0.78), pt(0.50, 0.45)], s);
+            p.line_segment([pt(0.50, 0.45), pt(0.82, 0.25)], s);
+            p.line_segment([pt(0.28, 0.85), pt(0.58, 0.55)], egui::Stroke::new(1.0, color));
+            p.line_segment([pt(0.58, 0.55), pt(0.88, 0.35)], egui::Stroke::new(1.0, color));
         }
         ToolIcon::Trash => {
             p.line_segment([pt(0.2, 0.28), pt(0.8, 0.28)], s);
@@ -3331,6 +3710,147 @@ fn draw_surface_finish_editor(
     changed
 }
 
+fn draw_exterior_material_editor(
+    ui: &mut egui::Ui,
+    s: &crate::i18n::Strings,
+    id_prefix: &str,
+    material: &mut ExteriorMaterial,
+    color: &mut [u8; 3],
+) -> bool {
+    let mut changed = false;
+    let mat_label = |m: ExteriorMaterial| -> &'static str {
+        match m {
+            ExteriorMaterial::PavingStones => s.mat_paving,
+            ExteriorMaterial::Asphalt => s.mat_asphalt,
+            ExteriorMaterial::WoodDeck => s.mat_wood_deck,
+            ExteriorMaterial::Gravel => s.mat_gravel,
+            ExteriorMaterial::Concrete => s.mat_concrete,
+            ExteriorMaterial::Tiles => s.mat_tiles,
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.label(format!("{}:", s.ext_material));
+        egui::ComboBox::from_id_salt(format!("ext_mat_{id_prefix}"))
+            .selected_text(mat_label(*material))
+            .show_ui(ui, |ui| {
+                for m in [
+                    ExteriorMaterial::PavingStones,
+                    ExteriorMaterial::Asphalt,
+                    ExteriorMaterial::WoodDeck,
+                    ExteriorMaterial::Gravel,
+                    ExteriorMaterial::Concrete,
+                    ExteriorMaterial::Tiles,
+                ] {
+                    changed |= ui.selectable_value(material, m, mat_label(m)).changed();
+                }
+            });
+    });
+    ui.horizontal(|ui| {
+        ui.label(format!("{}:", s.fin_color_1));
+        changed |= ui.color_edit_button_srgb(color).changed();
+    });
+    changed
+}
+
+fn draw_poly_anchors_editor(
+    ui: &mut egui::Ui,
+    s: &crate::i18n::Strings,
+    u: UnitSystem,
+    plan_w: f64,
+    plan_h: f64,
+    anchors: &mut Vec<WallAnchorPoint>,
+    min_points: usize,
+) -> bool {
+    let mut changed = false;
+    let len_u = u.len_suffix();
+    let mut remove_idx: Option<usize> = None;
+    let mut toggle_curve_idx: Option<usize> = None;
+    let can_remove = anchors.len() > min_points;
+    for (idx, a) in anchors.iter_mut().enumerate() {
+        let mut dx = u.meters_to_display_len(a.pos_x);
+        let mut dy = u.meters_to_display_len(a.pos_y);
+        let is_curve = a.point_type != PointType::Corner;
+        ui.horizontal(|ui| {
+            ui.label(format!("#{idx}"));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut dx)
+                        .speed(0.1)
+                        .fixed_decimals(2)
+                        .prefix("X:")
+                        .suffix(len_u),
+                )
+                .changed()
+            {
+                let nx = u.display_len_to_meters(dx).clamp(0.0, plan_w);
+                let delta = nx - a.pos_x;
+                a.pos_x = nx;
+                if let (Some(ref mut ix), Some(ref mut ox)) = (&mut a.handle_in_x, &mut a.handle_out_x) {
+                    *ix += delta;
+                    *ox += delta;
+                }
+                changed = true;
+            }
+            if ui
+                .add(
+                    egui::DragValue::new(&mut dy)
+                        .speed(0.1)
+                        .fixed_decimals(2)
+                        .prefix("Y:")
+                        .suffix(len_u),
+                )
+                .changed()
+            {
+                let ny = u.display_len_to_meters(dy).clamp(0.0, plan_h);
+                let delta = ny - a.pos_y;
+                a.pos_y = ny;
+                if let (Some(ref mut iy), Some(ref mut oy)) = (&mut a.handle_in_y, &mut a.handle_out_y) {
+                    *iy += delta;
+                    *oy += delta;
+                }
+                changed = true;
+            }
+            if ui
+                .small_button(if is_curve { "⌒" } else { "∟" })
+                .on_hover_text(if is_curve { s.ctx_to_corner } else { s.ctx_to_curve })
+                .clicked()
+            {
+                toggle_curve_idx = Some(idx);
+            }
+            if can_remove && ui.small_button("×").clicked() {
+                remove_idx = Some(idx);
+            }
+        });
+    }
+    if let Some(idx) = toggle_curve_idx {
+        let n = anchors.len();
+        let prev_idx = if idx == 0 { n - 1 } else { idx - 1 };
+        let next_idx = (idx + 1) % n;
+        let tx = (anchors[next_idx].pos_x - anchors[prev_idx].pos_x) * 0.2;
+        let ty = (anchors[next_idx].pos_y - anchors[prev_idx].pos_y) * 0.2;
+        let a = &mut anchors[idx];
+        if a.point_type == PointType::Corner {
+            a.point_type = PointType::Smooth;
+            a.handle_in_x = Some(a.pos_x - tx);
+            a.handle_in_y = Some(a.pos_y - ty);
+            a.handle_out_x = Some(a.pos_x + tx);
+            a.handle_out_y = Some(a.pos_y + ty);
+        } else {
+            a.point_type = PointType::Corner;
+            a.handle_in_x = None;
+            a.handle_in_y = None;
+            a.handle_out_x = None;
+            a.handle_out_y = None;
+        }
+        changed = true;
+    }
+    if let Some(idx) = remove_idx {
+        anchors.remove(idx);
+        changed = true;
+    }
+    changed
+}
+
 fn draw_floor_finish_simple(
     ui: &mut egui::Ui,
     s: &crate::i18n::Strings,
@@ -3508,6 +4028,107 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
             if ui.button(s.delete_floor_zone).clicked() {
                 editor.execute_cmd(ProjectCommand::RemoveFloorZone { zone_id: zid });
                 editor.selected_floor_zone_id = None;
+            }
+        }
+    }
+
+    if let Some(aid) = editor.selected_exterior_area_id.clone() {
+        if let Some(mut area) = editor.project.exterior_areas.iter().find(|a| a.id == aid).cloned() {
+            ui.separator();
+            ui.heading(s.ext_area_title);
+            let mut a_changed = false;
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.object_name));
+                a_changed |= ui.text_edit_singleline(&mut area.name).changed();
+            });
+            a_changed |= draw_exterior_material_editor(
+                ui,
+                s,
+                &format!("exta_{aid}"),
+                &mut area.material,
+                &mut area.color,
+            );
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.ext_elev));
+                a_changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut area.elevation_offset_m)
+                            .speed(0.01)
+                            .range(0.01..=1.5)
+                            .fixed_decimals(2)
+                            .suffix(" m"),
+                    )
+                    .changed();
+            });
+            a_changed |= draw_poly_anchors_editor(
+                ui,
+                s,
+                editor.unit_system,
+                editor.plan_width,
+                editor.plan_height,
+                &mut area.anchors,
+                3,
+            );
+            if a_changed {
+                editor.execute_cmd(ProjectCommand::UpdateExteriorArea(area));
+            }
+            if ui.button(s.delete_ext_area).clicked() {
+                editor.execute_cmd(ProjectCommand::RemoveExteriorArea { area_id: aid });
+                editor.selected_exterior_area_id = None;
+            }
+        }
+    }
+
+    if let Some(pid) = editor.selected_pathway_id.clone() {
+        if let Some(mut path) = editor.project.pathways.iter().find(|p| p.id == pid).cloned() {
+            ui.separator();
+            ui.heading(s.pathway_title);
+            let mut p_changed = false;
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.object_name));
+                p_changed |= ui.text_edit_singleline(&mut path.name).changed();
+            });
+            p_changed |= draw_exterior_material_editor(
+                ui,
+                s,
+                &format!("path_{pid}"),
+                &mut path.material,
+                &mut path.color,
+            );
+            let u = editor.unit_system;
+            let len_u = u.len_suffix();
+            let mut disp_w = u.meters_to_display_len(path.width);
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.opening_width));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut disp_w)
+                            .speed(0.05)
+                            .range(0.3..=25.0)
+                            .fixed_decimals(2)
+                            .suffix(len_u),
+                    )
+                    .changed()
+                {
+                    path.width = u.display_len_to_meters(disp_w);
+                    p_changed = true;
+                }
+            });
+            p_changed |= draw_poly_anchors_editor(
+                ui,
+                s,
+                u,
+                editor.plan_width,
+                editor.plan_height,
+                &mut path.anchors,
+                2,
+            );
+            if p_changed {
+                editor.execute_cmd(ProjectCommand::UpdatePathway(path));
+            }
+            if ui.button(s.delete_pathway).clicked() {
+                editor.execute_cmd(ProjectCommand::RemovePathway { path_id: pid });
+                editor.selected_pathway_id = None;
             }
         }
     }

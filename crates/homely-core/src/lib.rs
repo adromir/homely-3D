@@ -487,6 +487,41 @@ pub fn sample_terrain_height(settings: &TerrainSettings, x: f64, z: f64) -> f64 
     (n1 * 0.45 + n2) * f64::from(settings.amplitude_m)
 }
 
+/// Surface material for exterior areas (patios, parking) and pathways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExteriorMaterial {
+    #[default]
+    PavingStones,
+    Asphalt,
+    WoodDeck,
+    Gravel,
+    Concrete,
+    Tiles,
+}
+
+/// A poly-Bezier polygonal exterior surface (patio, terrace, parking lot, courtyard).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExteriorArea {
+    pub id: String,
+    pub name: String,
+    pub anchors: Vec<WallAnchorPoint>,
+    pub material: ExteriorMaterial,
+    pub color: [u8; 3],
+    pub elevation_offset_m: f32,
+}
+
+/// A poly-Bezier pathway or driveway with configurable width.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pathway {
+    pub id: String,
+    pub name: String,
+    pub anchors: Vec<WallAnchorPoint>,
+    pub width: f64,
+    pub material: ExteriorMaterial,
+    pub color: [u8; 3],
+}
+
 /// A poly-Bezier polygonal custom floor finish zone (supports straight and curved edges).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorZone {
@@ -595,4 +630,8 @@ pub struct Project {
     pub floor_zones: Vec<FloorZone>,
     #[serde(default)]
     pub terrain: TerrainSettings,
+    #[serde(default)]
+    pub exterior_areas: Vec<ExteriorArea>,
+    #[serde(default)]
+    pub pathways: Vec<Pathway>,
 }

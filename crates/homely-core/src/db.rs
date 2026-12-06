@@ -623,6 +623,8 @@ mod tests {
             room_finishes: Default::default(),
             floor_zones: Default::default(),
             terrain: Default::default(),
+            exterior_areas: Default::default(),
+            pathways: Default::default(),
         };
 
         let mut conn = Connection::open_in_memory().unwrap();

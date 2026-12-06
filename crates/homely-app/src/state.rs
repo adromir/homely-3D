@@ -68,6 +68,15 @@ pub enum ToolMode {
     DrawWallPoint,
     MarqueeSelect,
     DrawFloorZone,
+    DrawExteriorArea,
+    DrawPathway,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolyEditTarget {
+    FloorZone(String),
+    ExteriorArea(String),
+    Pathway(String),
 }
 
 #[derive(Debug, Clone)]
@@ -93,9 +102,12 @@ pub struct EditorState {
     pub selected_opening_id: Option<String>,
     pub selected_room_sig: Option<String>,
     pub selected_floor_zone_id: Option<String>,
+    pub selected_exterior_area_id: Option<String>,
+    pub selected_pathway_id: Option<String>,
     pub selection_box: Option<((f64, f64), (f64, f64))>,
     pub floor_zone_points: Vec<(f64, f64)>,
-    pub dragging_floor_zone_handle: Option<(String, usize, DragHandleKind)>,
+    pub exterior_draw_points: Vec<(f64, f64)>,
+    pub dragging_poly_handle: Option<(PolyEditTarget, usize, DragHandleKind)>,
     pub selected_group_wall_ids: Vec<String>,
     pub selected_group_furniture_ids: Vec<String>,
     pub drag_state: Option<DragAnchorState>,
@@ -203,9 +215,12 @@ impl Default for EditorState {
             selected_opening_id: None,
             selected_room_sig: None,
             selected_floor_zone_id: None,
+            selected_exterior_area_id: None,
+            selected_pathway_id: None,
             selection_box: None,
             floor_zone_points: Vec::new(),
-            dragging_floor_zone_handle: None,
+            exterior_draw_points: Vec::new(),
+            dragging_poly_handle: None,
             selected_group_wall_ids: Vec::new(),
             selected_group_furniture_ids: Vec::new(),
             drag_state: None,
