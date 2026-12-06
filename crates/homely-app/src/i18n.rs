@@ -222,6 +222,10 @@ pub struct Strings {
     pub cam_add_wp: &'static str,
     pub cam_play: &'static str,
     pub cam_pause: &'static str,
+    pub menu_export_gltf: &'static str,
+    pub menu_export_obj: &'static str,
+    pub menu_export_dxf: &'static str,
+    pub menu_import_dxf: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -438,6 +442,10 @@ static DE: Strings = Strings {
     cam_add_wp: "+ Wegpunkt",
     cam_play: "▶ Abspielen",
     cam_pause: "⏸ Pause",
+    menu_export_gltf: "3D-Szene als glTF...",
+    menu_export_obj: "3D-Szene als OBJ...",
+    menu_export_dxf: "2D-Plan als DXF...",
+    menu_import_dxf: "2D-DXF importieren...",
 };
 
 static EN: Strings = Strings {
@@ -647,4 +655,8 @@ static EN: Strings = Strings {
     cam_add_wp: "+ Waypoint",
     cam_play: "▶ Play",
     cam_pause: "⏸ Pause",
+    menu_export_gltf: "Export 3D (glTF)...",
+    menu_export_obj: "Export 3D (OBJ)...",
+    menu_export_dxf: "Export 2D (DXF)...",
+    menu_import_dxf: "Import 2D (DXF)...",
 };

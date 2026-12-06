@@ -11,6 +11,9 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use homely_core::command::ProjectCommand;
+use homely_core::export3d::{
+    export_level_dxf, export_project_gltf, export_project_obj, import_dxf_walls,
+};
 use homely_core::geometry::{
     compute_level_wall_offsets, polyline_length, project_point_onto_polyline_t,
     sample_polyline_at_t, tessellate_anchors, tessellate_wall_centerline,
@@ -247,6 +250,70 @@ pub fn draw_dock_ui(
                                 Err(e) => {
                                     editor.status = format!("SVG export failed: {e}");
                                 }
+                            }
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_export_gltf).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("glTF 2.0", &["gltf"])
+                            .set_file_name("scene.gltf")
+                            .save_file()
+                        {
+                            let gltf = export_project_gltf(&editor.project);
+                            editor.status = match std::fs::write(&path, gltf) {
+                                Ok(()) => format!("glTF exported: {}", path.display()),
+                                Err(e) => format!("glTF export failed: {e}"),
+                            };
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_export_obj).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Wavefront OBJ", &["obj"])
+                            .set_file_name("scene.obj")
+                            .save_file()
+                        {
+                            let obj = export_project_obj(&editor.project);
+                            editor.status = match std::fs::write(&path, obj) {
+                                Ok(()) => format!("OBJ exported: {}", path.display()),
+                                Err(e) => format!("OBJ export failed: {e}"),
+                            };
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_export_dxf).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("AutoCAD DXF", &["dxf"])
+                            .set_file_name("floorplan.dxf")
+                            .save_file()
+                        {
+                            let dxf = export_level_dxf(&editor.project, &editor.active_level_id);
+                            editor.status = match std::fs::write(&path, dxf) {
+                                Ok(()) => format!("DXF exported: {}", path.display()),
+                                Err(e) => format!("DXF export failed: {e}"),
+                            };
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_import_dxf).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("AutoCAD DXF", &["dxf"])
+                            .pick_file()
+                        {
+                            if let Ok(text) = std::fs::read_to_string(&path) {
+                                let walls = import_dxf_walls(
+                                    &text,
+                                    &editor.active_level_id,
+                                    f64::from(editor.wall_thickness),
+                                    f64::from(editor.wall_height),
+                                );
+                                let count = walls.len();
+                                let cmds: Vec<_> = walls.into_iter().map(ProjectCommand::AddWall).collect();
+                                if !cmds.is_empty() {
+                                    editor.execute_cmd(ProjectCommand::Batch(cmds));
+                                }
+                                editor.status = format!("DXF imported: {count} walls");
                             }
                         }
                         ui.close();

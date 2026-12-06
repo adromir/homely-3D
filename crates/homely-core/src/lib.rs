@@ -8,6 +8,7 @@
 
 pub mod command;
 pub mod db;
+pub mod export3d;
 pub mod geometry;
 pub mod rooms;
 pub mod sh3x;
