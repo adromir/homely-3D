@@ -8,10 +8,10 @@ Homely 3D is structured as a modular **Cargo Workspace** so core CAD logic, 3D r
 
 | Crate | Purpose | Key Dependencies |
 | :--- | :--- | :--- |
-| `homely-core` | Headless data model, command history (Undo/Redo), SQLite & `.h3d`/`.sh3x` persistence, 2D poly-Bezier tessellation, corner mitering, and planar-graph room detection. | `rusqlite`, `serde`, `zip`, `thiserror` |
-| `homely-viewer3d` | Dedicated Bevy 3D viewer plugin (`Viewer3dPlugin`), spawning the 3D window, orbit camera, room floor slabs, and mitered 3D wall meshes with door/window cutouts. | `bevy`, `homely-core` |
-| `homely-app` | Desktop launcher combining the `egui_dock` 2D planner UI, native dialogs, and `Viewer3dPlugin`. | `bevy`, `bevy_egui`, `egui_dock`, `rfd`, `image`, `winit` |
-| `homely-mcp` | Model Context Protocol (`stdio`) server crate (in preparation). | `homely-core` |
+| `homely-core` | Headless data model, command history, SQLite/`.h3d`/`.sh3x`/`.sh3d` persistence, 2D poly-Bezier geometry, room detection, SVG/glTF/OBJ/DXF export, IPC, Lua 5.4 sandbox (`mlua`), Home Assistant model, Mobile-Sync HTTP server, Online CC0 downloader, AI job queue, and CPU pathtracer. | `rusqlite`, `serde`, `zip`, `mlua`, `tiny_http`, `qrcode`, `ureq`, `sha2` |
+| `homely-viewer3d` | Dedicated Bevy 3D viewer plugin (`Viewer3dPlugin`), spawning the 3D window, orbit/walkthrough camera, terrain, roofs, staircases, parametric shapes, and mitered 3D walls. | `bevy`, `homely-core` |
+| `homely-app` | Desktop launcher combining the `egui_dock` 2D planner UI, live IPC bridge, Home Assistant WebSocket worker, and `Viewer3dPlugin`. | `bevy`, `bevy_egui`, `egui_dock`, `tungstenite`, `rfd`, `image`, `winit` |
+| `homely-mcp` | Model Context Protocol (`stdio`) server with live Named Pipe / Unix Socket IPC bridge to `homely-app` and headless `.sh3x`/SQLite fallback. | `homely-core`, `serde_json` |
 
 ---
 

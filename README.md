@@ -15,7 +15,12 @@ Homely 3D lets you design floorplans in 2D and explore them synchronously in 3D 
 
 ## 📖 Documentation
 
-Full user guide, controls reference, and architecture docs are available in [`docs/index.md`](docs/index.md) (ready for GitHub Pages via `/docs` on `main`).
+Full user guide, plugin API, mobile sync protocol, and architecture docs are available in [`docs/index.md`](docs/index.md) (ready for GitHub Pages via `/docs` on `main`):
+
+- [User Guide & Controls](docs/user-guide.md)
+- [Lua 5.4 Plugin System](docs/plugins.md)
+- [Mobile App Groundriss-Sync Specification](docs/mobile-sync.md)
+- [Architecture & Workspace](docs/architecture.md)
 
 ## 🚀 Why Use Homely 3D?
 
@@ -34,9 +39,10 @@ homely-3D/
 ├── Cargo.toml            # Workspace manifest
 ├── LICENSE               # MIT License
 └── crates/
-    ├── homely-core/      # Headless data model, SQLite persistence, undo/redo, 2D geometry
-    ├── homely-app/       # Bevy desktop application (2D/3D viewports & egui_dock UI)
-    └── homely-mcp/       # MCP stdio server & IPC bridge to homely-app
+    ├── homely-core/      # Headless model, geometry, SQLite/.h3d/.sh3x/.sh3d, IPC, Lua, AI, Pathtracer
+    ├── homely-viewer3d/  # Dedicated Bevy 3D viewport plugin
+    ├── homely-app/       # Bevy desktop application (2D/3D viewports, egui_dock UI, HA client)
+    └── homely-mcp/       # MCP stdio server & live IPC bridge to homely-app
 ```
 
 ---
@@ -65,10 +71,16 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-### Run the Desktop App (Early Placeholder)
+### Run the Desktop App
 
 ```bash
 cargo run -p homely-app
+```
+
+### Configure MCP (`homely-mcp`) for Claude Desktop
+
+```bash
+cargo run -p homely-mcp -- --configure-claude
 ```
 
 ---

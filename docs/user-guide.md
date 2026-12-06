@@ -54,5 +54,18 @@ The 2D floorplan uses a **top-left `(0, 0)` origin** in meters with a **1 m majo
 
 - **File → New Project... / Project Settings...:** Configure project name, `.h3d` save location (via native file dialog), plan size (`W × H` in meters), and default wall thickness/height.
 - **File → Open (.h3d)... / Save / Save As...:** Load and save native `.h3d` project archives.
-- **File → Import (.sh3x)...:** Import `.sh3x` project archives.
+- **File → Import (.sh3x) / Import (.sh3d) / Export (.sh3d):** Import/export `.sh3x` and Sweet Home 3D `.sh3d` projects, plus `.sh3f` / `.sh3t` furniture and texture libraries.
+- **File → Export SVG / glTF 2.0 / OBJ / DXF:** Scaled 2D vector plans and 3D exports (glTF includes `KHR_lights_punctual` and Home Assistant `extras`).
 - **Language:** Switch live between **Deutsch** and **English** under **Language**.
+
+---
+
+## 6. Integrations & Advanced Tools
+
+- **🏠 Home Assistant (`🏠 HA`):** Connect via WebSocket (`/api/websocket` + Long-Lived Token), map entities to rooms/openings/furniture in the Inspector, and visualize room temperature heatmaps, active presence radii, and open/closed doors & windows.
+- **📱 Mobile Scan Sync (`📱 Scan`):** Enable the opt-in HTTP server on Port `8089`, scan the QR code, and import mobile LiDAR/ARCore scans. See the [Mobile App Sync Specification](mobile-sync.md).
+- **🌐 Online Assets (`🌐 Assets`):** Browse and download CC0/CC-BY textures & models from Poly Haven, ambientCG, or custom JSON feeds.
+- **🧩 Lua Plugins (`🧩 Plugins`):** Run sandboxed Lua 5.4 scripts, generators, and declarative UI panels. See the [Lua 5.4 Plugin System](plugins.md).
+- **✨ AI Studio (`✨ AI`):** Manage `diffusion.cpp` / `trellis.cpp` binaries (SHA-256 + VRAM check) or connect ComfyUI for PBR textures and Image-to-3D `.glb` generation.
+- **☀ Raytracing / Pathtracing (`☀ Raytrace`):** Hardware capability check with multi-bounce CPU pathtracer and PNG export.
+- **MCP Server (`homely-mcp`):** Run `cargo run -p homely-mcp -- --configure-claude` to auto-register `homely-mcp` with Claude Desktop for live viewport editing over IPC (or headless `--project <path>`).
