@@ -22,7 +22,7 @@ use homely_core::rooms::{
     collect_connected_building_walls, detect_rooms, point_in_polygon, room_signature,
     triangulate_polygon,
 };
-use homely_core::sh3d::import_sh3d;
+use homely_core::sh3d::{export_sh3d, import_sh3d, import_sh3f_library, import_sh3t_library};
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::svg::export_level_svg;
 use homely_core::{
@@ -250,6 +250,55 @@ pub fn draw_dock_ui(
                                 }
                                 Err(e) => {
                                     editor.status = format!("SH3D import failed: {e}");
+                                }
+                            }
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_export_sh3d).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Sweet Home 3D", &["sh3d"])
+                            .set_file_name("project.sh3d")
+                            .save_file()
+                        {
+                            match export_sh3d(&editor.project, &path) {
+                                Ok(()) => {
+                                    editor.status = format!("Exported .sh3d: {}", path.display());
+                                }
+                                Err(e) => {
+                                    editor.status = format!("SH3D export failed: {e}");
+                                }
+                            }
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_import_sh3_lib).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("SH3D Library", &["sh3f", "sh3t"])
+                            .pick_file()
+                        {
+                            let ext = path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let lib_dir = std::path::PathBuf::from("libraries").join(&ext);
+                            if ext == "sh3f" {
+                                match import_sh3f_library(&path, &lib_dir) {
+                                    Ok(items) => {
+                                        let count = items.len();
+                                        editor.catalog.extend(items);
+                                        editor.status = format!("Imported {count} .sh3f items");
+                                    }
+                                    Err(e) => editor.status = format!("SH3F import failed: {e}"),
+                                }
+                            } else {
+                                match import_sh3t_library(&path, &lib_dir) {
+                                    Ok(texs) => {
+                                        editor.status =
+                                            format!("Imported {} .sh3t textures", texs.len());
+                                    }
+                                    Err(e) => editor.status = format!("SH3T import failed: {e}"),
                                 }
                             }
                         }

@@ -3,13 +3,15 @@
 use crate::geometry::project_point_onto_polyline_t;
 use crate::geometry::tessellate_wall_centerline;
 use crate::{
-    CoreError, FurnitureItem, Level, Opening, OpeningType, PointType, Project, SurfaceFinish,
-    Transform3D, Wall, WallAnchorPoint,
+    CatalogCategory, CatalogItem, CoreError, FurnitureItem, Level, Opening, OpeningType,
+    PointType, Project, SurfaceFinish, Transform3D, Wall, WallAnchorPoint,
 };
 use std::collections::HashMap;
-use std::io::{Read, Seek};
-use std::path::Path;
-use zip::ZipArchive;
+use std::fmt::Write as _;
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
 
 fn parse_xml_attrs(tag: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -319,6 +321,311 @@ pub fn import_sh3d_from_reader<R: Read + Seek>(reader: R) -> Result<Project, Cor
     Ok(project)
 }
 
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Export a [`Project`] to a Sweet Home 3D `.sh3d` ZIP archive containing `Home.xml` (FR-32).
+pub fn export_sh3d(project: &Project, path: &Path) -> Result<(), CoreError> {
+    let file = std::fs::File::create(path)?;
+    export_sh3d_to_writer(project, file)
+}
+
+/// Export a [`Project`] to a `.sh3d` ZIP stream.
+pub fn export_sh3d_to_writer<W: Write + Seek>(
+    project: &Project,
+    writer: W,
+) -> Result<(), CoreError> {
+    let mut xml = String::with_capacity(4096);
+    let _ = writeln!(
+        xml,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<home name=\"{}\">",
+        xml_escape(&project.name)
+    );
+    for level in &project.levels {
+        let _ = writeln!(
+            xml,
+            "  <level id=\"{}\" name=\"{}\" elevation=\"{:.2}\" height=\"{:.2}\" floorThickness=\"{:.2}\"/>",
+            xml_escape(&level.id),
+            xml_escape(&level.name),
+            level.elevation * 100.0,
+            level.height * 100.0,
+            level.floor_slab_thickness * 100.0,
+        );
+    }
+    for wall in &project.walls {
+        let pts = tessellate_wall_centerline(wall, 0.02);
+        for (seg_idx, win) in pts.windows(2).enumerate() {
+            let p0 = win[0];
+            let p1 = win[1];
+            let _ = writeln!(
+                xml,
+                "  <wall id=\"{}-{}\" level=\"{}\" xStart=\"{:.2}\" yStart=\"{:.2}\" xEnd=\"{:.2}\" yEnd=\"{:.2}\" thickness=\"{:.2}\" height=\"{:.2}\" heightAtEnd=\"{:.2}\"/>",
+                xml_escape(&wall.id),
+                seg_idx,
+                xml_escape(&wall.level_id),
+                p0.x * 100.0,
+                p0.y * 100.0,
+                p1.x * 100.0,
+                p1.y * 100.0,
+                wall.thickness * 100.0,
+                wall.start_height * 100.0,
+                wall.end_height * 100.0,
+            );
+        }
+    }
+    for op in &project.openings {
+        let Some(wall) = project.walls.iter().find(|w| w.id == op.wall_id) else {
+            continue;
+        };
+        let pts = tessellate_wall_centerline(wall, 0.02);
+        let Some((pos, _tan)) = crate::geometry::sample_polyline_at_t(&pts, op.segment_t) else {
+            continue;
+        };
+        let _ = writeln!(
+            xml,
+            "  <doorOrWindow name=\"{}\" level=\"{}\" x=\"{:.2}\" y=\"{:.2}\" elevation=\"{:.2}\" width=\"{:.2}\" depth=\"{:.2}\" height=\"{:.2}\" doorOrWindow=\"true\"/>",
+            xml_escape(&op.name),
+            xml_escape(&wall.level_id),
+            pos.x * 100.0,
+            pos.y * 100.0,
+            op.elevation * 100.0,
+            op.width * 100.0,
+            op.depth * 100.0,
+            op.height * 100.0,
+        );
+    }
+    for item in &project.furniture {
+        let _ = writeln!(
+            xml,
+            "  <pieceOfFurniture name=\"{}\" level=\"{}\" x=\"{:.2}\" y=\"{:.2}\" elevation=\"{:.2}\" width=\"{:.2}\" depth=\"{:.2}\" height=\"{:.2}\" angle=\"{:.4}\"/>",
+            xml_escape(&item.name),
+            xml_escape(&item.level_id),
+            item.transform.pos_x * 100.0,
+            item.transform.pos_z * 100.0,
+            item.transform.pos_y * 100.0,
+            item.transform.scale_x * 100.0,
+            item.transform.scale_z * 100.0,
+            item.transform.scale_y * 100.0,
+            item.transform.rot_y,
+        );
+    }
+    let _ = writeln!(xml, "</home>");
+
+    let mut zw = ZipWriter::new(writer);
+    zw.start_file("Home.xml", SimpleFileOptions::default())?;
+    zw.write_all(xml.as_bytes())?;
+    zw.finish()?;
+    Ok(())
+}
+
+/// Imported texture entry from a Sweet Home 3D `.sh3t` texture library (FR-32).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedTexture {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub image_path: PathBuf,
+    pub width_m: f64,
+    pub height_m: f64,
+}
+
+fn parse_java_properties(text: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=').or_else(|| line.split_once(':')) {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    map
+}
+
+/// Import a Sweet Home 3D `.sh3f` furniture library ZIP (`PluginFurnitureCatalog.properties`) into `lib_dir` (FR-32).
+pub fn import_sh3f_library(path: &Path, lib_dir: &Path) -> Result<Vec<CatalogItem>, CoreError> {
+    let file = std::fs::File::open(path)?;
+    let mut archive = ZipArchive::new(file)?;
+    std::fs::create_dir_all(lib_dir)?;
+
+    let mut props_text = String::new();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.name().ends_with("PluginFurnitureCatalog.properties") {
+            entry.read_to_string(&mut props_text)?;
+            break;
+        }
+    }
+    if props_text.is_empty() {
+        return Err(CoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Missing PluginFurnitureCatalog.properties in .sh3f",
+        )));
+    }
+
+    // Extract bundled model/texture files into lib_dir
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let rel = entry.name().trim_start_matches('/');
+        if rel.contains("..") {
+            continue;
+        }
+        let dest = lib_dir.join(rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut out = std::fs::File::create(&dest)?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
+
+    let props = parse_java_properties(&props_text);
+    let mut items = Vec::new();
+    for idx in 1..=512 {
+        let Some(name) = props.get(&format!("name#{idx}")) else {
+            if idx > 16 {
+                break;
+            }
+            continue;
+        };
+        let id = props
+            .get(&format!("id#{idx}"))
+            .cloned()
+            .unwrap_or_else(|| format!("sh3f-{idx}"));
+        let width = props
+            .get(&format!("width#{idx}"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(100.0)
+            / 100.0;
+        let depth = props
+            .get(&format!("depth#{idx}"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(60.0)
+            / 100.0;
+        let height = props
+            .get(&format!("height#{idx}"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(80.0)
+            / 100.0;
+        let elevation = props
+            .get(&format!("elevation#{idx}"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0)
+            / 100.0;
+        let is_door_win = props
+            .get(&format!("doorOrWindow#{idx}"))
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let model_rel = props
+            .get(&format!("model#{idx}"))
+            .map(|m| lib_dir.join(m.trim_start_matches('/')).to_string_lossy().into_owned());
+
+        items.push(CatalogItem {
+            id,
+            name_de: name.clone(),
+            name_en: name.clone(),
+            category: if is_door_win {
+                CatalogCategory::Door
+            } else {
+                CatalogCategory::Furniture
+            },
+            default_width: width.max(0.1),
+            default_height: height.max(0.1),
+            default_depth: depth.max(0.1),
+            default_elevation: elevation,
+            asset_id: model_rel,
+        });
+    }
+    Ok(items)
+}
+
+/// Import a Sweet Home 3D `.sh3t` texture library ZIP (`PluginTexturesCatalog.properties`) into `lib_dir` (FR-32).
+pub fn import_sh3t_library(path: &Path, lib_dir: &Path) -> Result<Vec<ImportedTexture>, CoreError> {
+    let file = std::fs::File::open(path)?;
+    let mut archive = ZipArchive::new(file)?;
+    std::fs::create_dir_all(lib_dir)?;
+
+    let mut props_text = String::new();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.name().ends_with("PluginTexturesCatalog.properties") {
+            entry.read_to_string(&mut props_text)?;
+            break;
+        }
+    }
+    if props_text.is_empty() {
+        return Err(CoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Missing PluginTexturesCatalog.properties in .sh3t",
+        )));
+    }
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let rel = entry.name().trim_start_matches('/');
+        if rel.contains("..") {
+            continue;
+        }
+        let dest = lib_dir.join(rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut out = std::fs::File::create(&dest)?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
+
+    let props = parse_java_properties(&props_text);
+    let mut textures = Vec::new();
+    for idx in 1..=512 {
+        let Some(name) = props.get(&format!("name#{idx}")) else {
+            if idx > 16 {
+                break;
+            }
+            continue;
+        };
+        let id = props
+            .get(&format!("id#{idx}"))
+            .cloned()
+            .unwrap_or_else(|| format!("sh3t-{idx}"));
+        let category = props
+            .get(&format!("category#{idx}"))
+            .cloned()
+            .unwrap_or_else(|| "General".into());
+        let image_rel = props
+            .get(&format!("image#{idx}"))
+            .map(|s| s.trim_start_matches('/').to_string())
+            .unwrap_or_default();
+        let width_m = props
+            .get(&format!("width#{idx}"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(100.0)
+            / 100.0;
+        let height_m = props
+            .get(&format!("height#{idx}"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(100.0)
+            / 100.0;
+        textures.push(ImportedTexture {
+            id,
+            name: name.clone(),
+            category,
+            image_path: lib_dir.join(image_rel),
+            width_m,
+            height_m,
+        });
+    }
+    Ok(textures)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +656,53 @@ mod tests {
         assert_eq!(proj.walls.len(), 1);
         assert_eq!(proj.openings.len(), 1);
         assert_eq!(proj.furniture.len(), 1);
+
+        let mut out_buf = Cursor::new(Vec::new());
+        export_sh3d_to_writer(&proj, &mut out_buf).unwrap();
+        out_buf.set_position(0);
+        let roundtrip = import_sh3d_from_reader(out_buf).unwrap();
+        assert_eq!(roundtrip.name, "Test Villa");
+        assert_eq!(roundtrip.walls.len(), 1);
+    }
+
+    #[test]
+    fn imports_sh3f_and_sh3t_catalog_libraries() {
+        let dir = std::env::temp_dir().join("homely_sh3_lib_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let sh3f_path = dir.join("test.sh3f");
+        {
+            let file = std::fs::File::create(&sh3f_path).unwrap();
+            let mut zw = ZipWriter::new(file);
+            zw.start_file("PluginFurnitureCatalog.properties", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"id#1=chair1\nname#1=Oak Chair\nwidth#1=55\ndepth#1=55\nheight#1=90\nmodel#1=/chair/chair.obj\n")
+                .unwrap();
+            zw.start_file("chair/chair.obj", SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"v 0 0 0\n").unwrap();
+            zw.finish().unwrap();
+        }
+        let furn = import_sh3f_library(&sh3f_path, &dir.join("out_f")).unwrap();
+        assert_eq!(furn.len(), 1);
+        assert_eq!(furn[0].name_en, "Oak Chair");
+
+        let sh3t_path = dir.join("test.sh3t");
+        {
+            let file = std::fs::File::create(&sh3t_path).unwrap();
+            let mut zw = ZipWriter::new(file);
+            zw.start_file("PluginTexturesCatalog.properties", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"id#1=tex1\nname#1=Red Brick\ncategory#1=Wall\nimage#1=/tex/brick.png\nwidth#1=120\nheight#1=120\n")
+                .unwrap();
+            zw.start_file("tex/brick.png", SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"PNG").unwrap();
+            zw.finish().unwrap();
+        }
+        let texs = import_sh3t_library(&sh3t_path, &dir.join("out_t")).unwrap();
+        assert_eq!(texs.len(), 1);
+        assert_eq!(texs[0].name, "Red Brick");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -227,6 +227,8 @@ pub struct Strings {
     pub menu_export_dxf: &'static str,
     pub menu_import_dxf: &'static str,
     pub menu_import_sh3d: &'static str,
+    pub menu_export_sh3d: &'static str,
+    pub menu_import_sh3_lib: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -448,6 +450,8 @@ static DE: Strings = Strings {
     menu_export_dxf: "2D-Plan als DXF...",
     menu_import_dxf: "2D-DXF importieren...",
     menu_import_sh3d: "Sweet Home 3D (.sh3d) importieren...",
+    menu_export_sh3d: "Als Sweet Home 3D (.sh3d) exportieren...",
+    menu_import_sh3_lib: "SH3D-Bibliothek (.sh3f/.sh3t) importieren...",
 };
 
 static EN: Strings = Strings {
@@ -662,4 +666,6 @@ static EN: Strings = Strings {
     menu_export_dxf: "Export 2D (DXF)...",
     menu_import_dxf: "Import 2D (DXF)...",
     menu_import_sh3d: "Import Sweet Home 3D (.sh3d)...",
+    menu_export_sh3d: "Export Sweet Home 3D (.sh3d)...",
+    menu_import_sh3_lib: "Import SH3D Library (.sh3f/.sh3t)...",
 };
