@@ -16,3 +16,28 @@ rfd = "0.15"
 serde_json = "1.0"
 tungstenite = { version = "0.24", features = ["native-tls"] }
 winit = { version = "0.30", default-features = false }
+
+[package.metadata.deb]
+name = "homely-3d"
+maintainer = "Adromir <https://github.com/adromir>"
+copyright = "2026, Adromir"
+license-file = ["../../LICENSE", "0"]
+extended-description = """
+Homely 3D is a native 2D/3D room and building planner written in Rust using Bevy and egui."""
+section = "graphics"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["../../target/release/homely-app", "usr/bin/homely-app", "755"],
+    ["../../target/release/homely-mcp", "usr/bin/homely-mcp", "755"],
+    ["../../packaging/linux/homely-3d.desktop", "usr/share/applications/homely-3d.desktop", "644"],
+    ["../../assets/logo.png", "usr/share/icons/hicolor/256x256/apps/homely-3d.png", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "../../target/release/homely-app", dest = "/usr/bin/homely-app", mode = "755" },
+    { source = "../../target/release/homely-mcp", dest = "/usr/bin/homely-mcp", mode = "755" },
+    { source = "../../packaging/linux/homely-3d.desktop", dest = "/usr/share/applications/homely-3d.desktop", mode = "644" },
+    { source = "../../assets/logo.png", dest = "/usr/share/icons/hicolor/256x256/apps/homely-3d.png", mode = "644" },
+]

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Homely 3D
+Comment=Native 2D/3D Room and Building Planner
+Exec=/usr/bin/homely-app
+Icon=homely-3d
+Terminal=false
+Type=Application
+Categories=Graphics;3DGraphics;Engineering;
+Keywords=CAD;3D;Floorplan;Architecture;HomeAssistant;
