@@ -21,6 +21,7 @@ pub mod sh3d;
 pub mod sh3x;
 pub mod svg;
 pub mod sync_server;
+pub mod updater;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

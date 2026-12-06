@@ -239,6 +239,9 @@ pub struct EditorState {
     pub pathtrace_samples: u32,
     pub pathtrace_status: String,
     pub pathtrace_preview: Option<(u32, u32, Vec<u8>)>,
+    pub show_update_dialog: bool,
+    pub update_info: Option<homely_core::updater::ReleaseInfo>,
+    pub update_status: String,
     pub status: String,
     next_id: u64,
 }
@@ -393,6 +396,9 @@ impl Default for EditorState {
             pathtrace_samples: 4,
             pathtrace_status: String::new(),
             pathtrace_preview: None,
+            show_update_dialog: false,
+            update_info: None,
+            update_status: String::new(),
             status: "Bereit — Linksklick: Auswählen/Ziehen | Strg+Klick: Wand/Punkt | Rechtsklick: Menü".into(),
             next_id: 100,
         }

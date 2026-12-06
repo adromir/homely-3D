@@ -543,6 +543,9 @@ pub fn draw_dock_ui(
                 if ui.button("☀ Raytrace").on_hover_text(s.menu_pathtracer).clicked() {
                     editor.show_pathtrace_dialog = true;
                 }
+                if ui.button("⬆ Update").on_hover_text(s.menu_check_updates).clicked() {
+                    editor.show_update_dialog = true;
+                }
             });
         });
 
@@ -813,6 +816,7 @@ pub fn draw_dock_ui(
     draw_plugins_dialog(ctx, &mut editor);
     draw_ai_dialog(ctx, &mut editor);
     draw_pathtrace_dialog(ctx, &mut editor);
+    draw_update_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -5137,6 +5141,82 @@ fn draw_pathtrace_dialog(ctx: &egui::Context, editor: &mut EditorState) {
         });
     if !open {
         editor.show_pathtrace_dialog = false;
+    }
+}
+
+fn draw_update_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_update_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    let current_ver = env!("CARGO_PKG_VERSION");
+    egui::Window::new(s.menu_check_updates)
+        .open(&mut open)
+        .resizable(true)
+        .default_width(440.0)
+        .show(ctx, |ui| {
+            use homely_core::updater::{
+                check_latest_github_release, download_release_installer, is_newer_version,
+                launch_installer,
+            };
+            ui.label(format!("Current Version: v{current_ver}"));
+            ui.horizontal(|ui| {
+                if ui.button("Check GitHub Releases").clicked() {
+                    match check_latest_github_release(current_ver) {
+                        Ok(info) => {
+                            let newer = is_newer_version(current_ver, &info.version);
+                            editor.update_status = if newer {
+                                format!("New version available: {}", info.tag_name)
+                            } else {
+                                format!("You are up to date ({})", info.tag_name)
+                            };
+                            editor.update_info = Some(info);
+                        }
+                        Err(e) => {
+                            editor.update_status = e;
+                        }
+                    }
+                }
+                if !editor.update_status.is_empty() {
+                    ui.label(&editor.update_status);
+                }
+            });
+
+            if let Some(info) = editor.update_info.clone() {
+                ui.separator();
+                ui.label(format!("Latest Release: {}", info.tag_name));
+                if !info.notes.trim().is_empty() {
+                    egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                        ui.label(&info.notes);
+                    });
+                }
+                if let Some(asset) = info.selected_asset {
+                    let mb = asset.size_bytes as f64 / (1024.0 * 1024.0);
+                    ui.label(format!("Installer: {} ({mb:.1} MB)", asset.name));
+                    if is_newer_version(current_ver, &info.version)
+                        && ui.button("Download & Install Update").clicked()
+                    {
+                        match download_release_installer(&asset, current_ver) {
+                            Ok(path) => match launch_installer(&path) {
+                                Ok(should_exit) => {
+                                    editor.update_status = format!("Launched {}", path.display());
+                                    if should_exit {
+                                        std::process::exit(0);
+                                    }
+                                }
+                                Err(e) => editor.update_status = e,
+                            },
+                            Err(e) => editor.update_status = e,
+                        }
+                    }
+                } else {
+                    ui.label("No matching installer asset found for this OS.");
+                }
+            }
+        });
+    if !open {
+        editor.show_update_dialog = false;
     }
 }
 

@@ -235,6 +235,7 @@ pub struct Strings {
     pub menu_lua_plugins: &'static str,
     pub menu_ai_studio: &'static str,
     pub menu_pathtracer: &'static str,
+    pub menu_check_updates: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -464,6 +465,7 @@ static DE: Strings = Strings {
     menu_lua_plugins: "Lua-Plugins & Konsole...",
     menu_ai_studio: "KI-Studio & Model-Manager...",
     menu_pathtracer: "Raytracing / Pathtracing...",
+    menu_check_updates: "Nach Updates suchen (GitHub)...",
 };
 
 static EN: Strings = Strings {
@@ -686,4 +688,5 @@ static EN: Strings = Strings {
     menu_lua_plugins: "Lua Plugins & Console...",
     menu_ai_studio: "AI Studio & Model Manager...",
     menu_pathtracer: "Raytracing / Pathtracing...",
+    menu_check_updates: "Check for Updates (GitHub)...",
 };
