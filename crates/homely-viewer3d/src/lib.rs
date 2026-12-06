@@ -407,8 +407,8 @@ fn rebuild_3d_scene(
                 Transform::IDENTITY,
             ));
 
-            // Automatic room foundation slab beneath ground-level rooms
-            if state.project.terrain.auto_foundation && level_elev.abs() < 0.05 {
+            // Automatic room foundation slab beneath ground-level rooms, or structural ceiling/floor slab beneath upper levels
+            if level_elev.abs() < 0.05 && state.project.terrain.auto_foundation {
                 let mut min_h = 0.0_f32;
                 for p in &room.polygon {
                     let h = sample_terrain_height(&state.project.terrain, p.x, p.y) as f32;
@@ -420,6 +420,16 @@ fn rebuild_3d_scene(
                     commands.spawn((
                         SceneMesh3d,
                         Mesh3d(meshes.add(fmesh)),
+                        MeshMaterial3d(foundation_mat.clone()),
+                        Transform::IDENTITY,
+                    ));
+                }
+            } else if level_elev > 0.05 && level.floor_slab_thickness > 0.01 {
+                let slab_bot = level_elev - level.floor_slab_thickness as f32;
+                if let Some(smesh) = build_room_foundation_mesh(&room.polygon, slab_bot, level_elev) {
+                    commands.spawn((
+                        SceneMesh3d,
+                        Mesh3d(meshes.add(smesh)),
                         MeshMaterial3d(foundation_mat.clone()),
                         Transform::IDENTITY,
                     ));

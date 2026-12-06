@@ -174,6 +174,12 @@ pub struct Strings {
     pub gpu_custom: &'static str,
     pub gpu_adapter_name: &'static str,
     pub gpu_restart_notice: &'static str,
+    pub levels_title: &'static str,
+    pub level_add: &'static str,
+    pub level_delete: &'static str,
+    pub level_elevation: &'static str,
+    pub level_slab: &'static str,
+    pub level_ghost_lower: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -342,6 +348,12 @@ static DE: Strings = Strings {
     gpu_custom: "Benutzerdefinierter Adapter-Name",
     gpu_adapter_name: "Adapter-Filter (z. B. NVIDIA / Radeon / Intel)",
     gpu_restart_notice: "Profil gespeichert — wird beim nächsten Start der Anwendung aktiv.",
+    levels_title: "Geschosse",
+    level_add: "+ Geschoss",
+    level_delete: "Geschoss löschen",
+    level_elevation: "Bodenhöhe",
+    level_slab: "Deckenstärke",
+    level_ghost_lower: "Untergeschoss durchpausen",
 };
 
 static EN: Strings = Strings {
@@ -503,4 +515,10 @@ static EN: Strings = Strings {
     gpu_custom: "Custom Adapter Name",
     gpu_adapter_name: "Adapter Filter (e.g. NVIDIA / Radeon / Intel)",
     gpu_restart_notice: "Profile saved — takes effect on next application restart.",
+    levels_title: "Levels",
+    level_add: "+ Level",
+    level_delete: "Delete Level",
+    level_elevation: "Elevation",
+    level_slab: "Slab Thickness",
+    level_ghost_lower: "Show Lower Level Ghost",
 };

@@ -21,7 +21,7 @@ use homely_core::rooms::{
 };
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::{
-    BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone,
+    BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone, Level,
     Opening, OpeningType, PaintStyle, Pathway, PointType, SurfaceFinish, SurfaceTexture,
     TerrainTexture, UnitSystem, Wall, WallAnchorPoint, METERS_PER_FOOT,
 };
@@ -268,6 +268,71 @@ pub fn draw_dock_ui(
             });
         });
 
+    // Slim Level Switcher Bar (FR-11)
+    egui::Panel::top("level_bar")
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                .inner_margin(egui::Margin::symmetric(10, 4)),
+        )
+        .show(&mut root_ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{}:", s.levels_title))
+                        .strong()
+                        .size(11.5)
+                        .color(theme::TEXT_MUTED),
+                );
+                let mut levels = editor.project.levels.clone();
+                levels.sort_by_key(|l| l.sort_order);
+                let u = editor.unit_system;
+                let len_u = u.len_suffix();
+                for lvl in &levels {
+                    let active = editor.active_level_id == lvl.id;
+                    let elev_d = u.meters_to_display_len(lvl.elevation);
+                    let label = format!("{} ({:+.1}{len_u})", lvl.name, elev_d);
+                    if ui.selectable_label(active, label).clicked() && !active {
+                        editor.active_level_id = lvl.id.clone();
+                        editor.selected_wall_id = None;
+                        editor.selected_anchor_index = None;
+                        editor.selected_opening_id = None;
+                        editor.selected_room_sig = None;
+                        editor.selected_floor_zone_id = None;
+                        editor.active_draw_from = None;
+                    }
+                }
+                if ui.small_button(s.level_add).clicked() {
+                    let top = levels.last().cloned();
+                    let (elev, sort_order) = match top {
+                        Some(t) => (t.elevation + t.height + t.floor_slab_thickness, t.sort_order + 1),
+                        None => (0.0, 0),
+                    };
+                    let idx = levels.len();
+                    let new_id = editor.alloc_id("lvl");
+                    let name = match editor.lang {
+                        Lang::De => format!("{idx}. OG"),
+                        Lang::En => format!("Level {idx}"),
+                    };
+                    let new_lvl = Level {
+                        id: new_id.clone(),
+                        name,
+                        elevation: elev,
+                        height: f64::from(editor.wall_height),
+                        floor_slab_thickness: 0.20,
+                        sort_order,
+                    };
+                    editor.execute_cmd(ProjectCommand::AddLevel(new_lvl));
+                    editor.active_level_id = new_id;
+                }
+                if ui.small_button("⚙").on_hover_text(s.levels_title).clicked() {
+                    editor.level_dialog_open = true;
+                }
+                ui.separator();
+                ui.checkbox(&mut editor.show_lower_level_ghost, s.level_ghost_lower);
+            });
+        });
+
     // Left Tool Palette (slim native rail with vector icons & catalog)
     egui::Panel::left("left_tools")
         .exact_size(172.0)
@@ -496,6 +561,7 @@ pub fn draw_dock_ui(
     draw_context_menu(ctx, &mut editor);
     draw_project_dialog(ctx, &mut editor);
     draw_gpu_dialog(ctx, &mut editor);
+    draw_level_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -660,6 +726,50 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
             [egui::pos2(plan_rect.left(), y), egui::pos2(plan_rect.right(), y)],
             egui::Stroke::new(if gy == 0 { 1.5 } else { 1.0 }, color),
         );
+    }
+
+    // Optional ghost overlay of the level immediately below the active level
+    if editor.show_lower_level_ghost {
+        let mut sorted_levels = editor.project.levels.clone();
+        sorted_levels.sort_by_key(|l| l.sort_order);
+        if let Some(cur_idx) = sorted_levels
+            .iter()
+            .position(|l| l.id == editor.active_level_id)
+        {
+            if cur_idx > 0 {
+                let lower_id = &sorted_levels[cur_idx - 1].id;
+                let lower_walls: Vec<Wall> = editor
+                    .project
+                    .walls
+                    .iter()
+                    .filter(|w| w.level_id == *lower_id)
+                    .cloned()
+                    .collect();
+                let lower_pairs = compute_level_wall_offsets(&lower_walls, 0.02);
+                let ghost_stroke = egui::Stroke::new(
+                    1.2,
+                    egui::Color32::from_rgba_unmultiplied(150, 165, 190, 55),
+                );
+                for pairs in &lower_pairs {
+                    for win in pairs.windows(2) {
+                        painter.line_segment(
+                            [
+                                world_to_screen(win[0].0.x, win[0].0.y),
+                                world_to_screen(win[1].0.x, win[1].0.y),
+                            ],
+                            ghost_stroke,
+                        );
+                        painter.line_segment(
+                            [
+                                world_to_screen(win[0].1.x, win[0].1.y),
+                                world_to_screen(win[1].1.x, win[1].1.y),
+                            ],
+                            ghost_stroke,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     // Detected rooms on active level (filled using ear-clipping triangulation + m² label)
@@ -3399,6 +3509,79 @@ fn draw_gpu_dialog(ctx: &egui::Context, editor: &mut EditorState) {
 
     if !open {
         editor.gpu_dialog_open = false;
+    }
+}
+
+fn draw_level_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.level_dialog_open {
+        return;
+    }
+    let s = tr(editor.lang);
+    let mut open = true;
+    let u = editor.unit_system;
+    let len_u = u.len_suffix();
+    let levels = editor.project.levels.clone();
+    let can_delete = levels.len() > 1;
+    let mut update_lvl: Option<Level> = None;
+    let mut delete_lvl_id: Option<String> = None;
+
+    egui::Window::new(s.levels_title)
+        .collapsible(false)
+        .resizable(true)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_width(480.0);
+            for mut lvl in levels {
+                let mut changed = false;
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}:", s.object_name));
+                        changed |= ui.text_edit_singleline(&mut lvl.name).changed();
+                        if can_delete && ui.button(s.level_delete).clicked() {
+                            delete_lvl_id = Some(lvl.id.clone());
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let mut de = u.meters_to_display_len(lvl.elevation);
+                        let mut dh = u.meters_to_display_len(lvl.height);
+                        let mut ds = u.meters_to_display_len(lvl.floor_slab_thickness);
+                        ui.label(format!("{}:", s.level_elevation));
+                        if ui.add(egui::DragValue::new(&mut de).speed(0.1).fixed_decimals(2).suffix(len_u)).changed() {
+                            lvl.elevation = u.display_len_to_meters(de);
+                            changed = true;
+                        }
+                        ui.label(format!("{}:", s.height));
+                        if ui.add(egui::DragValue::new(&mut dh).speed(0.05).range(1.0..=15.0).fixed_decimals(2).suffix(len_u)).changed() {
+                            lvl.height = u.display_len_to_meters(dh);
+                            changed = true;
+                        }
+                        ui.label(format!("{}:", s.level_slab));
+                        if ui.add(egui::DragValue::new(&mut ds).speed(0.02).range(0.05..=2.0).fixed_decimals(2).suffix(len_u)).changed() {
+                            lvl.floor_slab_thickness = u.display_len_to_meters(ds);
+                            changed = true;
+                        }
+                    });
+                });
+                if changed {
+                    update_lvl = Some(lvl);
+                }
+            }
+        });
+
+    if let Some(lvl) = update_lvl {
+        editor.execute_cmd(ProjectCommand::UpdateLevel(lvl));
+    }
+    if let Some(lid) = delete_lvl_id {
+        editor.execute_cmd(ProjectCommand::RemoveLevel { level_id: lid.clone() });
+        if editor.active_level_id == lid {
+            if let Some(first) = editor.project.levels.first() {
+                editor.active_level_id = first.id.clone();
+            }
+        }
+    }
+    if !open {
+        editor.level_dialog_open = false;
     }
 }
 

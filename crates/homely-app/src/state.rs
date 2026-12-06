@@ -201,6 +201,8 @@ pub struct EditorState {
     pub gpu_custom_adapter: String,
     pub active_gpu_info: String,
     pub gpu_restart_hint: bool,
+    pub show_lower_level_ghost: bool,
+    pub level_dialog_open: bool,
     pub status: String,
     next_id: u64,
 }
@@ -319,6 +321,8 @@ impl Default for EditorState {
             gpu_custom_adapter,
             active_gpu_info: "Detecting...".into(),
             gpu_restart_hint: false,
+            show_lower_level_ghost: true,
+            level_dialog_open: false,
             status: "Bereit — Linksklick: Auswählen/Ziehen | Strg+Klick: Wand/Punkt | Rechtsklick: Menü".into(),
             next_id: 100,
         }

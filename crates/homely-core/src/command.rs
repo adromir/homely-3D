@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ProjectCommand {
     AddLevel(Level),
+    UpdateLevel(Level),
     RemoveLevel {
         level_id: String,
     },
@@ -93,6 +94,7 @@ impl ProjectCommand {
     pub fn label(&self) -> String {
         match self {
             Self::AddLevel(l) => format!("Add Level '{}'", l.name),
+            Self::UpdateLevel(l) => format!("Edit Level '{}'", l.name),
             Self::RemoveLevel { level_id } => format!("Remove Level {level_id}"),
             Self::AddWall(w) => format!("Add Wall {}", w.id),
             Self::RemoveWall { wall_id } => format!("Remove Wall {wall_id}"),
@@ -140,9 +142,23 @@ impl ProjectCommand {
             Self::AddLevel(level) => {
                 ensure_unique(&project.levels, &level.id, |l| &l.id, "level")?;
                 project.levels.push(level.clone());
+                project.levels.sort_by_key(|l| l.sort_order);
                 Ok(Self::RemoveLevel {
                     level_id: level.id.clone(),
                 })
+            }
+            Self::UpdateLevel(level) => {
+                let existing = project
+                    .levels
+                    .iter_mut()
+                    .find(|l| l.id == level.id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "level",
+                        id: level.id.clone(),
+                    })?;
+                let prev = std::mem::replace(existing, level.clone());
+                project.levels.sort_by_key(|l| l.sort_order);
+                Ok(Self::UpdateLevel(prev))
             }
             Self::RemoveLevel { level_id } => {
                 let idx = find_index(&project.levels, level_id, |l| &l.id, "level")?;
