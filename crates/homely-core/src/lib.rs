@@ -11,6 +11,7 @@ pub mod db;
 pub mod geometry;
 pub mod rooms;
 pub mod sh3x;
+pub mod svg;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

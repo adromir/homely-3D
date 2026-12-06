@@ -12,14 +12,15 @@ use bevy_egui::{egui, EguiContexts};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use homely_core::command::ProjectCommand;
 use homely_core::geometry::{
-    compute_level_wall_offsets, project_point_onto_polyline_t, sample_polyline_at_t,
-    tessellate_anchors, tessellate_wall_centerline,
+    compute_level_wall_offsets, polyline_length, project_point_onto_polyline_t,
+    sample_polyline_at_t, tessellate_anchors, tessellate_wall_centerline,
 };
 use homely_core::rooms::{
     collect_connected_building_walls, detect_rooms, point_in_polygon, room_signature,
     triangulate_polygon,
 };
 use homely_core::sh3x::{load_sh3x, save_sh3x};
+use homely_core::svg::export_level_svg;
 use homely_core::{
     BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone, Level,
     Opening, OpeningType, PaintStyle, Pathway, PointType, SurfaceFinish, SurfaceTexture,
@@ -211,6 +212,31 @@ pub fn draw_dock_ui(
                         }
                         ui.close();
                     }
+                    if ui.button(s.menu_export_svg).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("SVG Vector", &["svg"])
+                            .set_file_name("floorplan.svg")
+                            .save_file()
+                        {
+                            let svg = export_level_svg(
+                                &editor.project,
+                                &editor.active_level_id,
+                                editor.plan_width,
+                                editor.plan_height,
+                                editor.unit_system,
+                                100.0,
+                            );
+                            match std::fs::write(&path, svg) {
+                                Ok(()) => {
+                                    editor.status = format!("SVG exported: {}", path.display());
+                                }
+                                Err(e) => {
+                                    editor.status = format!("SVG export failed: {e}");
+                                }
+                            }
+                        }
+                        ui.close();
+                    }
                     ui.separator();
                     if ui.button(s.menu_quit).clicked() {
                         app_exit.write(AppExit::Success);
@@ -330,6 +356,7 @@ pub fn draw_dock_ui(
                 }
                 ui.separator();
                 ui.checkbox(&mut editor.show_lower_level_ghost, s.level_ghost_lower);
+                ui.checkbox(&mut editor.show_dimensions, s.view_dimensions);
             });
         });
 
@@ -1053,6 +1080,35 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
 
         // Draw doors and windows on this wall
         let line = tessellate_wall_centerline(wall, 0.02);
+        if editor.show_dimensions {
+            let len_m = polyline_length(&line);
+            if len_m > 0.05 {
+                if let (Some((p0, d0)), Some((mid, dm)), Some((p1, d1))) = (
+                    sample_polyline_at_t(&line, 0.0),
+                    sample_polyline_at_t(&line, 0.5),
+                    sample_polyline_at_t(&line, 1.0),
+                ) {
+                    let off = wall.thickness * 0.5 + 0.32;
+                    let s0 = world_to_screen(p0.x - d0.y * off, p0.y + d0.x * off);
+                    let s1 = world_to_screen(p1.x - d1.y * off, p1.y + d1.x * off);
+                    let sm = world_to_screen(
+                        mid.x - dm.y * (off + 0.14),
+                        mid.y + dm.x * (off + 0.14),
+                    );
+                    let dim_col = egui::Color32::from_rgba_unmultiplied(125, 195, 255, 195);
+                    painter.line_segment([s0, s1], egui::Stroke::new(1.0, dim_col));
+                    let disp = editor.unit_system.meters_to_display_len(len_m);
+                    let len_u = editor.unit_system.len_suffix();
+                    painter.text(
+                        sm,
+                        egui::Align2::CENTER_CENTER,
+                        format!("{disp:.2}{len_u}"),
+                        egui::FontId::monospace(10.5),
+                        dim_col,
+                    );
+                }
+            }
+        }
         for op in editor.project.openings.iter().filter(|o| o.wall_id == wall.id) {
             let Some((mid, dir)) = sample_polyline_at_t(&line, op.segment_t) else {
                 continue;
@@ -1235,6 +1291,19 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
             let (sx, sy, is_corner_snap) = snap_point_for_draw(wx, wy, editor);
             let sp = world_to_screen(sx, sy);
             painter.line_segment([fp, sp], egui::Stroke::new(2.0, egui::Color32::LIGHT_GREEN));
+            let seg_len = ((sx - fx).powi(2) + (sy - fy).powi(2)).sqrt();
+            if seg_len > 0.05 {
+                let disp = editor.unit_system.meters_to_display_len(seg_len);
+                let len_u = editor.unit_system.len_suffix();
+                let mid_p = egui::pos2((fp.x + sp.x) * 0.5, (fp.y + sp.y) * 0.5 - 12.0);
+                painter.text(
+                    mid_p,
+                    egui::Align2::CENTER_CENTER,
+                    format!("{disp:.2}{len_u}"),
+                    egui::FontId::monospace(11.0),
+                    egui::Color32::LIGHT_GREEN,
+                );
+            }
             let snap_col = if is_corner_snap {
                 egui::Color32::from_rgb(255, 210, 60)
             } else {

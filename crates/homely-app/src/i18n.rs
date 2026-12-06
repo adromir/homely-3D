@@ -180,6 +180,8 @@ pub struct Strings {
     pub level_elevation: &'static str,
     pub level_slab: &'static str,
     pub level_ghost_lower: &'static str,
+    pub menu_export_svg: &'static str,
+    pub view_dimensions: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -354,6 +356,8 @@ static DE: Strings = Strings {
     level_elevation: "Bodenhöhe",
     level_slab: "Deckenstärke",
     level_ghost_lower: "Untergeschoss durchpausen",
+    menu_export_svg: "2D-Plan als SVG (1:100)...",
+    view_dimensions: "Bemaßung",
 };
 
 static EN: Strings = Strings {
@@ -521,4 +525,6 @@ static EN: Strings = Strings {
     level_elevation: "Elevation",
     level_slab: "Slab Thickness",
     level_ghost_lower: "Show Lower Level Ghost",
+    menu_export_svg: "Export 2D SVG (1:100)...",
+    view_dimensions: "Dimensions",
 };
