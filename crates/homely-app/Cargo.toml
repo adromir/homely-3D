@@ -13,4 +13,6 @@ homely-core = { path = "../homely-core" }
 homely-viewer3d = { path = "../homely-viewer3d" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.15"
+serde_json = "1.0"
+tungstenite = { version = "0.24", features = ["native-tls"] }
 winit = { version = "0.30", default-features = false }

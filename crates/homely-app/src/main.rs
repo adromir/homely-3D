@@ -1,5 +1,6 @@
 //! Homely 3D desktop application launcher (2D Planner + decoupled 3D Viewer plugin).
 
+mod ha_client;
 mod i18n;
 mod state;
 mod theme;

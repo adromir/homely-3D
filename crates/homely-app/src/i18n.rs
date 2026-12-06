@@ -229,6 +229,7 @@ pub struct Strings {
     pub menu_import_sh3d: &'static str,
     pub menu_export_sh3d: &'static str,
     pub menu_import_sh3_lib: &'static str,
+    pub menu_home_assistant: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -452,6 +453,7 @@ static DE: Strings = Strings {
     menu_import_sh3d: "Sweet Home 3D (.sh3d) importieren...",
     menu_export_sh3d: "Als Sweet Home 3D (.sh3d) exportieren...",
     menu_import_sh3_lib: "SH3D-Bibliothek (.sh3f/.sh3t) importieren...",
+    menu_home_assistant: "Home Assistant Live-Sync...",
 };
 
 static EN: Strings = Strings {
@@ -668,4 +670,5 @@ static EN: Strings = Strings {
     menu_import_sh3d: "Import Sweet Home 3D (.sh3d)...",
     menu_export_sh3d: "Export Sweet Home 3D (.sh3d)...",
     menu_import_sh3_lib: "Import SH3D Library (.sh3f/.sh3t)...",
+    menu_home_assistant: "Home Assistant Live Sync...",
 };

@@ -513,6 +513,21 @@ pub fn draw_dock_ui(
                 ui.separator();
                 ui.checkbox(&mut editor.show_lower_level_ghost, s.level_ghost_lower);
                 ui.checkbox(&mut editor.show_dimensions, s.view_dimensions);
+                ui.separator();
+                let ha_connected = editor
+                    .ha_client
+                    .store
+                    .lock()
+                    .map(|st| st.connected)
+                    .unwrap_or(false);
+                let ha_label = if ha_connected {
+                    "🏠 HA ●"
+                } else {
+                    "🏠 HA"
+                };
+                if ui.button(ha_label).on_hover_text(s.menu_home_assistant).clicked() {
+                    editor.show_ha_dialog = true;
+                }
             });
         });
 
@@ -777,6 +792,7 @@ pub fn draw_dock_ui(
     draw_project_dialog(ctx, &mut editor);
     draw_gpu_dialog(ctx, &mut editor);
     draw_level_dialog(ctx, &mut editor);
+    draw_ha_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -1003,12 +1019,34 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
         .map(|l| l.height)
         .unwrap_or(2.6);
 
+    let ha_snapshot: std::collections::BTreeMap<String, homely_core::ha::HaEntityState> = editor
+        .ha_client
+        .store
+        .lock()
+        .map(|st| st.entities.clone())
+        .unwrap_or_default();
     let rooms = detect_rooms(&level_walls, level_height);
     for (r_idx, room) in rooms.iter().enumerate() {
+        let sig = room_signature(&room.polygon);
+        let bound_ha = editor
+            .project
+            .room_ha_bindings
+            .get(&sig)
+            .and_then(|eid| ha_snapshot.get(eid));
+        let room_temp = bound_ha.and_then(|st| st.temperature);
         let tris = triangulate_polygon(&room.polygon);
         if !tris.is_empty() {
             let mut mesh = egui::Mesh::default();
-            let room_color = egui::Color32::from_rgba_unmultiplied(120, 165, 135, 55);
+            let room_color = if editor.ha_config.show_heatmaps {
+                if let Some(temp) = room_temp {
+                    let [r, g, b] = homely_core::ha::temperature_to_heatmap_rgb(temp);
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, 95)
+                } else {
+                    egui::Color32::from_rgba_unmultiplied(120, 165, 135, 55)
+                }
+            } else {
+                egui::Color32::from_rgba_unmultiplied(120, 165, 135, 55)
+            };
             for p in &room.polygon {
                 mesh.colored_vertex(world_to_screen(p.x, p.y), room_color);
             }
@@ -1018,7 +1056,6 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
             painter.add(egui::Shape::mesh(mesh));
         }
         let cp = world_to_screen(room.centroid.x, room.centroid.y);
-        let sig = room_signature(&room.polygon);
         let default_name = match editor.lang {
             Lang::De => format!("Raum {}", r_idx + 1),
             Lang::En => format!("Room {}", r_idx + 1),
@@ -1032,10 +1069,13 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
             .unwrap_or(default_name);
         let area_disp = editor.unit_system.sqm_to_display_area(room.area_sqm);
         let area_unit = editor.unit_system.area_suffix();
+        let temp_line = room_temp
+            .map(|t| format!("\n{t:.1}°C"))
+            .unwrap_or_default();
         painter.text(
             cp,
             egui::Align2::CENTER_CENTER,
-            format!("{r_name}\n{area_disp:.2}{area_unit}"),
+            format!("{r_name}\n{area_disp:.2}{area_unit}{temp_line}"),
             egui::FontId::proportional(12.0),
             egui::Color32::from_rgba_unmultiplied(220, 235, 225, 220),
         );
@@ -1322,8 +1362,16 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
                 egui::Stroke::NONE,
             ));
 
+            let ha_open = editor.ha_config.show_openings
+                && op
+                    .ha_entity_id
+                    .as_ref()
+                    .and_then(|eid| ha_snapshot.get(eid))
+                    .is_some_and(|st| st.is_on());
             let accent = if is_op_sel {
                 egui::Color32::from_rgb(80, 210, 255)
+            } else if ha_open {
+                egui::Color32::from_rgb(255, 95, 95)
             } else if op.opening_type == OpeningType::Door {
                 egui::Color32::from_rgb(235, 175, 95)
             } else {
@@ -1430,8 +1478,33 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
             [rot_pt(-hw * 0.6, hd), rot_pt(hw * 0.6, hd)],
             egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 225, 150)),
         );
+        let center_s = world_to_screen(item.transform.pos_x, item.transform.pos_z);
+        if let Some(ha_eid) = item.ha_binding_json.as_deref() {
+            if let Some(st) = ha_snapshot.get(ha_eid) {
+                if editor.ha_config.show_presence
+                    && st.domain == "binary_sensor"
+                    && st.is_on()
+                {
+                    let radius_px = (1.8_f32 * editor.zoom_2d).max(16.0);
+                    painter.circle(
+                        center_s,
+                        radius_px,
+                        egui::Color32::from_rgba_unmultiplied(50, 215, 255, 40),
+                        egui::Stroke::new(1.2, egui::Color32::from_rgb(50, 215, 255)),
+                    );
+                } else if st.domain == "light" && st.is_on() {
+                    let [r, g, b] = st.rgb_color.unwrap_or([255, 225, 140]);
+                    let radius_px = (1.4_f32 * editor.zoom_2d).max(14.0);
+                    painter.circle_filled(
+                        center_s,
+                        radius_px,
+                        egui::Color32::from_rgba_unmultiplied(r, g, b, 55),
+                    );
+                }
+            }
+        }
         painter.text(
-            world_to_screen(item.transform.pos_x, item.transform.pos_z),
+            center_s,
             egui::Align2::CENTER_CENTER,
             &item.name,
             egui::FontId::proportional(10.0),
@@ -4524,6 +4597,112 @@ fn draw_level_dialog(ctx: &egui::Context, editor: &mut EditorState) {
     }
 }
 
+fn draw_ha_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_ha_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    egui::Window::new(s.menu_home_assistant)
+        .open(&mut open)
+        .resizable(true)
+        .default_width(480.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("URL:");
+                ui.text_edit_singleline(&mut editor.ha_config.url);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Token:");
+                ui.add(egui::TextEdit::singleline(&mut editor.ha_config.token).password(true));
+            });
+            let (connected, status, entities) = if let Ok(st) = editor.ha_client.store.lock() {
+                (
+                    st.connected,
+                    st.status.clone(),
+                    st.entities.values().cloned().collect::<Vec<_>>(),
+                )
+            } else {
+                (false, String::new(), Vec::new())
+            };
+            ui.horizontal(|ui| {
+                if !connected {
+                    if ui.button("Connect").clicked() {
+                        editor.ha_config.enabled = true;
+                        editor.ha_client.connect(&editor.ha_config);
+                    }
+                } else if ui.button("Disconnect").clicked() {
+                    editor.ha_config.enabled = false;
+                    editor.ha_client.disconnect();
+                }
+                ui.label(status);
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut editor.ha_config.show_heatmaps, "Room Heatmaps");
+                ui.checkbox(&mut editor.ha_config.show_presence, "Presence");
+                ui.checkbox(&mut editor.ha_config.show_openings, "Openings");
+            });
+            ui.separator();
+            ui.label(format!("Entities ({}):", entities.len()));
+            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                for ent in entities {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{} ({})", ent.friendly_name, ent.entity_id));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if (ent.domain == "light" || ent.domain == "switch")
+                                && ui.small_button("Toggle").clicked()
+                            {
+                                editor.ha_client.call_toggle(&ent.entity_id);
+                            }
+                            ui.label(&ent.state);
+                        });
+                    });
+                }
+            });
+        });
+    if !open {
+        editor.show_ha_dialog = false;
+    }
+}
+
+fn ha_entity_picker(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    editor: &EditorState,
+    current: &mut Option<String>,
+) -> bool {
+    let mut changed = false;
+    let entities: Vec<String> = editor
+        .ha_client
+        .store
+        .lock()
+        .map(|st| st.entities.keys().cloned().collect())
+        .unwrap_or_default();
+    let label = current.clone().unwrap_or_else(|| "(None)".into());
+    ui.horizontal(|ui| {
+        ui.label("HA Entity:");
+        egui::ComboBox::from_id_salt(id_salt)
+            .selected_text(&label)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_none(), "(None)").clicked() {
+                    *current = None;
+                    changed = true;
+                }
+                for eid in &entities {
+                    if ui
+                        .selectable_label(current.as_deref() == Some(eid.as_str()), eid)
+                        .clicked()
+                    {
+                        *current = Some(eid.clone());
+                        changed = true;
+                    }
+                }
+            });
+    });
+    changed
+}
+
 fn draw_project_dialog(ctx: &egui::Context, editor: &mut EditorState) {
     let Some(mut dlg) = editor.project_dialog.clone() else {
         return;
@@ -5139,9 +5318,17 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
         ) {
             floor_finish.paint_style = PaintStyle::Solid;
             editor.execute_cmd(ProjectCommand::UpdateRoomFinish {
-                signature: sig,
+                signature: sig.clone(),
                 finish: floor_finish,
             });
+        }
+        let mut room_ha = editor.project.room_ha_bindings.get(&sig).cloned();
+        if ha_entity_picker(ui, "room_ha_bind", editor, &mut room_ha) {
+            if let Some(eid) = room_ha {
+                editor.project.room_ha_bindings.insert(sig, eid);
+            } else {
+                editor.project.room_ha_bindings.remove(&sig);
+            }
         }
     }
 
@@ -5628,6 +5815,7 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
                     }
                 });
             }
+            changed |= ha_entity_picker(ui, "opening_ha_bind", editor, &mut edited.ha_entity_id);
             if changed {
                 editor.execute_cmd(ProjectCommand::UpdateOpening(edited));
             }
@@ -5684,6 +5872,7 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
                 changed |= ui.add(egui::DragValue::new(&mut item.transform.scale_y).speed(0.05).range(0.2..=5.0).fixed_decimals(2).prefix("Y:")).changed();
                 changed |= ui.add(egui::DragValue::new(&mut item.transform.scale_z).speed(0.05).range(0.2..=5.0).fixed_decimals(2).prefix("Z:")).changed();
             });
+            changed |= ha_entity_picker(ui, "furn_ha_bind", editor, &mut item.ha_binding_json);
             if changed {
                 editor.execute_cmd(ProjectCommand::UpdateFurniture(item));
             }

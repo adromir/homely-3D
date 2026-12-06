@@ -10,6 +10,7 @@ pub mod command;
 pub mod db;
 pub mod export3d;
 pub mod geometry;
+pub mod ha;
 pub mod ipc;
 pub mod rooms;
 pub mod sh3d;
@@ -988,4 +989,6 @@ pub struct Project {
     pub shapes: Vec<ParametricShape>,
     #[serde(default)]
     pub camera_waypoints: Vec<CameraWaypoint>,
+    #[serde(default)]
+    pub room_ha_bindings: BTreeMap<String, String>,
 }

@@ -212,6 +212,9 @@ pub struct EditorState {
     pub show_lower_level_ghost: bool,
     pub show_dimensions: bool,
     pub level_dialog_open: bool,
+    pub ha_config: homely_core::ha::HaConfig,
+    pub ha_client: crate::ha_client::HaClientHandle,
+    pub show_ha_dialog: bool,
     pub status: String,
     next_id: u64,
 }
@@ -339,6 +342,9 @@ impl Default for EditorState {
             show_lower_level_ghost: true,
             show_dimensions: true,
             level_dialog_open: false,
+            ha_config: homely_core::ha::HaConfig::default(),
+            ha_client: crate::ha_client::HaClientHandle::default(),
+            show_ha_dialog: false,
             status: "Bereit — Linksklick: Auswählen/Ziehen | Strg+Klick: Wand/Punkt | Rechtsklick: Menü".into(),
             next_id: 100,
         }

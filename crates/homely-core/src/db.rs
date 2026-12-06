@@ -629,6 +629,7 @@ mod tests {
             roof: Default::default(),
             shapes: Default::default(),
             camera_waypoints: Default::default(),
+            room_ha_bindings: Default::default(),
         };
 
         let mut conn = Connection::open_in_memory().unwrap();
