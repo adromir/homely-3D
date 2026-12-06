@@ -22,6 +22,7 @@ use homely_core::rooms::{
     collect_connected_building_walls, detect_rooms, point_in_polygon, room_signature,
     triangulate_polygon,
 };
+use homely_core::sh3d::import_sh3d;
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::svg::export_level_svg;
 use homely_core::{
@@ -226,6 +227,31 @@ pub fn draw_dock_ui(
                             let p = path.to_string_lossy().to_string();
                             editor.import_sh3x_path = p.clone();
                             load_project_from(&mut editor, &p);
+                        }
+                        ui.close();
+                    }
+                    if ui.button(s.menu_import_sh3d).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Sweet Home 3D", &["sh3d"])
+                            .pick_file()
+                        {
+                            match import_sh3d(&path) {
+                                Ok(proj) => {
+                                    editor.project = proj;
+                                    editor.active_level_id = editor
+                                        .project
+                                        .levels
+                                        .first()
+                                        .map(|l| l.id.clone())
+                                        .unwrap_or_else(|| "lvl-0".into());
+                                    editor.dirty_3d = true;
+                                    editor.status =
+                                        format!("Imported Sweet Home 3D: {}", path.display());
+                                }
+                                Err(e) => {
+                                    editor.status = format!("SH3D import failed: {e}");
+                                }
+                            }
                         }
                         ui.close();
                     }
