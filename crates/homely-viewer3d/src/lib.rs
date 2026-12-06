@@ -15,8 +15,8 @@ use homely_core::geometry::{
 use homely_core::rooms::{detect_rooms, point_in_polygon, room_signature, triangulate_polygon};
 use homely_core::{
     builtin_catalog, compute_staircase_steps, sample_terrain_height, staircase_footprint_aabb,
-    ExteriorMaterial, Opening, OpeningType, PaintStyle, Project, StairStyle, SurfaceFinish,
-    SurfaceTexture, TerrainSettings, TerrainTexture,
+    ExteriorMaterial, Opening, OpeningType, PaintStyle, Project, RoofSettings, RoofStyle,
+    StairStyle, SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
 };
 
 /// Bevy plugin that spawns the `Homely 3D — 3D Viewer` window and keeps 3D geometry in sync.
@@ -854,6 +854,61 @@ fn rebuild_3d_scene(
                             .with_rotation(rot),
                         ));
                     }
+                }
+            }
+        }
+    }
+
+    // Parametric Roof Generator over topmost level (FR-15)
+    if state.project.roof.style != RoofStyle::None {
+        if let Some(top_lvl) = state
+            .project
+            .levels
+            .iter()
+            .max_by_key(|l| l.sort_order)
+        {
+            let top_walls: Vec<_> = state
+                .project
+                .walls
+                .iter()
+                .filter(|w| w.level_id == top_lvl.id)
+                .collect();
+            if !top_walls.is_empty() {
+                let mut min_x = f64::MAX;
+                let mut min_z = f64::MAX;
+                let mut max_x = f64::MIN;
+                let mut max_z = f64::MIN;
+                for w in &top_walls {
+                    for a in &w.anchors {
+                        min_x = min_x.min(a.pos_x);
+                        min_z = min_z.min(a.pos_y);
+                        max_x = max_x.max(a.pos_x);
+                        max_z = max_z.max(a.pos_y);
+                    }
+                }
+                if max_x - min_x > 0.2 && max_z - min_z > 0.2 {
+                    let eave_y = (top_lvl.elevation + top_lvl.height) as f32;
+                    let roof_mesh = build_roof_mesh(
+                        &state.project.roof,
+                        min_x as f32,
+                        min_z as f32,
+                        max_x as f32,
+                        max_z as f32,
+                        eave_y,
+                    );
+                    let [r, g, b] = state.project.roof.color;
+                    let roof_mat = materials.add(StandardMaterial {
+                        base_color: Color::srgb_u8(r, g, b),
+                        perceptual_roughness: 0.8,
+                        cull_mode: None,
+                        ..default()
+                    });
+                    commands.spawn((
+                        SceneMesh3d,
+                        Mesh3d(meshes.add(roof_mesh)),
+                        MeshMaterial3d(roof_mat),
+                        Transform::IDENTITY,
+                    ));
                 }
             }
         }
@@ -1757,6 +1812,126 @@ fn build_pathway_mesh(
     mesh.duplicate_vertices();
     mesh.compute_flat_normals();
     Some(mesh)
+}
+
+fn build_roof_mesh(
+    roof: &RoofSettings,
+    wx0: f32,
+    wz0: f32,
+    wx1: f32,
+    wz1: f32,
+    y0: f32,
+) -> Mesh {
+    let ov = roof.overhang_m.max(0.0);
+    let x0 = wx0 - ov;
+    let x1 = wx1 + ov;
+    let z0 = wz0 - ov;
+    let z1 = wz1 + ov;
+    let cx = (x0 + x1) * 0.5;
+    let cz = (z0 + z1) * 0.5;
+    let span_x = (x1 - x0).max(0.5);
+    let span_z = (z1 - z0).max(0.5);
+    let pitch_tan = roof.pitch_deg.clamp(5.0, 65.0).to_radians().tan();
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let push_tri = |p: &mut Vec<[f32; 3]>, idx: &mut Vec<u32>, a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+        let base = p.len() as u32;
+        p.extend_from_slice(&[a, b, c]);
+        idx.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+    let push_quad = |p: &mut Vec<[f32; 3]>, idx: &mut Vec<u32>, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+        push_tri(p, idx, a, b, c);
+        push_tri(p, idx, a, c, d);
+    };
+
+    match roof.style {
+        RoofStyle::None => {}
+        RoofStyle::Gable => {
+            if roof.ridge_along_x {
+                let h = (span_z * 0.5) * pitch_tan;
+                let yr = y0 + h;
+                push_quad(&mut positions, &mut indices, [x0, y0, z0], [x1, y0, z0], [x1, yr, cz], [x0, yr, cz]);
+                push_quad(&mut positions, &mut indices, [x1, y0, z1], [x0, y0, z1], [x0, yr, cz], [x1, yr, cz]);
+                push_tri(&mut positions, &mut indices, [x0, y0, z0], [x0, yr, cz], [x0, y0, z1]);
+                push_tri(&mut positions, &mut indices, [x1, y0, z1], [x1, yr, cz], [x1, y0, z0]);
+            } else {
+                let h = (span_x * 0.5) * pitch_tan;
+                let yr = y0 + h;
+                push_quad(&mut positions, &mut indices, [x0, y0, z0], [x0, y0, z1], [cx, yr, z1], [cx, yr, z0]);
+                push_quad(&mut positions, &mut indices, [x1, y0, z1], [x1, y0, z0], [cx, yr, z0], [cx, yr, z1]);
+                push_tri(&mut positions, &mut indices, [x0, y0, z0], [cx, yr, z0], [x1, y0, z0]);
+                push_tri(&mut positions, &mut indices, [x1, y0, z1], [cx, yr, z1], [x0, y0, z1]);
+            }
+        }
+        RoofStyle::Hip => {
+            let short = span_x.min(span_z);
+            let h = (short * 0.5) * pitch_tan;
+            let yr = y0 + h;
+            let inset = short * 0.5;
+            if span_x >= span_z {
+                let rx0 = x0 + inset;
+                let rx1 = x1 - inset;
+                push_quad(&mut positions, &mut indices, [x0, y0, z0], [x1, y0, z0], [rx1, yr, cz], [rx0, yr, cz]);
+                push_quad(&mut positions, &mut indices, [x1, y0, z1], [x0, y0, z1], [rx0, yr, cz], [rx1, yr, cz]);
+                push_tri(&mut positions, &mut indices, [x0, y0, z0], [rx0, yr, cz], [x0, y0, z1]);
+                push_tri(&mut positions, &mut indices, [x1, y0, z1], [rx1, yr, cz], [x1, y0, z0]);
+            } else {
+                let rz0 = z0 + inset;
+                let rz1 = z1 - inset;
+                push_quad(&mut positions, &mut indices, [x0, y0, z0], [x0, y0, z1], [cx, yr, rz1], [cx, yr, rz0]);
+                push_quad(&mut positions, &mut indices, [x1, y0, z1], [x1, y0, z0], [cx, yr, rz0], [cx, yr, rz1]);
+                push_tri(&mut positions, &mut indices, [x0, y0, z0], [cx, yr, rz0], [x1, y0, z0]);
+                push_tri(&mut positions, &mut indices, [x1, y0, z1], [cx, yr, rz1], [x0, y0, z1]);
+            }
+        }
+        RoofStyle::Shed => {
+            let h = (if roof.ridge_along_x { span_z } else { span_x }) * pitch_tan * 0.65;
+            if roof.ridge_along_x {
+                push_quad(&mut positions, &mut indices, [x0, y0, z0], [x1, y0, z0], [x1, y0 + h, z1], [x0, y0 + h, z1]);
+                push_quad(&mut positions, &mut indices, [x0, y0, z1], [x1, y0, z1], [x1, y0 + h, z1], [x0, y0 + h, z1]);
+                push_tri(&mut positions, &mut indices, [x0, y0, z0], [x0, y0 + h, z1], [x0, y0, z1]);
+                push_tri(&mut positions, &mut indices, [x1, y0, z1], [x1, y0 + h, z1], [x1, y0, z0]);
+            } else {
+                push_quad(&mut positions, &mut indices, [x0, y0, z0], [x0, y0, z1], [x1, y0 + h, z1], [x1, y0 + h, z0]);
+                push_quad(&mut positions, &mut indices, [x1, y0, z0], [x1, y0, z1], [x1, y0 + h, z1], [x1, y0 + h, z0]);
+                push_tri(&mut positions, &mut indices, [x0, y0, z0], [x1, y0 + h, z0], [x1, y0, z0]);
+                push_tri(&mut positions, &mut indices, [x1, y0, z1], [x1, y0 + h, z1], [x0, y0, z1]);
+            }
+        }
+        RoofStyle::Mansard => {
+            let h = (span_x.min(span_z) * 0.35) * pitch_tan;
+            let ym = y0 + h;
+            let ix0 = x0 + span_x * 0.18;
+            let ix1 = x1 - span_x * 0.18;
+            let iz0 = z0 + span_z * 0.18;
+            let iz1 = z1 - span_z * 0.18;
+            push_quad(&mut positions, &mut indices, [x0, y0, z0], [x1, y0, z0], [ix1, ym, iz0], [ix0, ym, iz0]);
+            push_quad(&mut positions, &mut indices, [x1, y0, z0], [x1, y0, z1], [ix1, ym, iz1], [ix1, ym, iz0]);
+            push_quad(&mut positions, &mut indices, [x1, y0, z1], [x0, y0, z1], [ix0, ym, iz1], [ix1, ym, iz1]);
+            push_quad(&mut positions, &mut indices, [x0, y0, z1], [x0, y0, z0], [ix0, ym, iz0], [ix0, ym, iz1]);
+            push_quad(&mut positions, &mut indices, [ix0, ym, iz0], [ix1, ym, iz0], [ix1, ym, iz1], [ix0, ym, iz1]);
+        }
+        RoofStyle::FlatParapet => {
+            let ph = roof.parapet_height_m.max(0.1);
+            let yp = y0 + ph;
+            push_quad(&mut positions, &mut indices, [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+            push_quad(&mut positions, &mut indices, [x0, y0, z0], [x1, y0, z0], [x1, yp, z0], [x0, yp, z0]);
+            push_quad(&mut positions, &mut indices, [x1, y0, z0], [x1, y0, z1], [x1, yp, z1], [x1, yp, z0]);
+            push_quad(&mut positions, &mut indices, [x1, y0, z1], [x0, y0, z1], [x0, yp, z1], [x1, yp, z1]);
+            push_quad(&mut positions, &mut indices, [x0, y0, z1], [x0, y0, z0], [x0, yp, z0], [x0, yp, z1]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh.duplicate_vertices();
+    mesh.compute_flat_normals();
+    mesh
 }
 
 fn create_exterior_material(

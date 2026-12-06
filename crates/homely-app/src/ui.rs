@@ -24,8 +24,9 @@ use homely_core::svg::export_level_svg;
 use homely_core::{
     compute_staircase_steps, staircase_footprint_aabb, BuildingPreset, CatalogCategory, CatalogItem,
     ExteriorArea, ExteriorMaterial, FloorZone, FurnitureItem, Level, Opening, OpeningType,
-    PaintStyle, Pathway, PointType, StairStyle, Staircase, SurfaceFinish, SurfaceTexture,
-    TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint, METERS_PER_FOOT,
+    PaintStyle, Pathway, PointType, RoofStyle, StairStyle, Staircase, SurfaceFinish,
+    SurfaceTexture, TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint,
+    METERS_PER_FOOT,
 };
 use std::path::Path;
 
@@ -3808,6 +3809,75 @@ pub fn draw_preview_3d_overlay(
                         .changed();
                 }
                 if ter_changed {
+                    editor.dirty_3d = true;
+                }
+
+                ui.separator();
+                ui.label(egui::RichText::new(s.roof_title).strong());
+                let mut roof_changed = false;
+                let roof_label = |r: RoofStyle| -> &'static str {
+                    match r {
+                        RoofStyle::None => s.roof_none,
+                        RoofStyle::Gable => s.roof_gable,
+                        RoofStyle::Hip => s.roof_hip,
+                        RoofStyle::Shed => s.roof_shed,
+                        RoofStyle::Mansard => s.roof_mansard,
+                        RoofStyle::FlatParapet => s.roof_flat,
+                    }
+                };
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}:", s.roof_style));
+                    egui::ComboBox::from_id_salt("p3d_roof_style")
+                        .selected_text(roof_label(editor.project.roof.style))
+                        .show_ui(ui, |ui| {
+                            for st in [
+                                RoofStyle::None,
+                                RoofStyle::Gable,
+                                RoofStyle::Hip,
+                                RoofStyle::Shed,
+                                RoofStyle::Mansard,
+                                RoofStyle::FlatParapet,
+                            ] {
+                                roof_changed |= ui
+                                    .selectable_value(
+                                        &mut editor.project.roof.style,
+                                        st,
+                                        roof_label(st),
+                                    )
+                                    .changed();
+                            }
+                        });
+                });
+                if editor.project.roof.style != RoofStyle::None {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}:", s.fin_color_1));
+                        roof_changed |= ui
+                            .color_edit_button_srgb(&mut editor.project.roof.color)
+                            .changed();
+                    });
+                    if editor.project.roof.style != RoofStyle::FlatParapet {
+                        roof_changed |= ui
+                            .add(
+                                egui::Slider::new(&mut editor.project.roof.pitch_deg, 10.0..=60.0)
+                                    .suffix("°")
+                                    .text(s.roof_pitch),
+                            )
+                            .changed();
+                    }
+                    roof_changed |= ui
+                        .add(
+                            egui::Slider::new(&mut editor.project.roof.overhang_m, 0.0..=1.5)
+                                .suffix(" m")
+                                .text(s.roof_overhang),
+                        )
+                        .changed();
+                    if matches!(editor.project.roof.style, RoofStyle::Gable | RoofStyle::Shed) {
+                        roof_changed |= ui
+                            .checkbox(&mut editor.project.roof.ridge_along_x, s.roof_ridge_x)
+                            .changed();
+                    }
+                }
+                if roof_changed {
                     editor.dirty_3d = true;
                 }
 

@@ -198,6 +198,17 @@ pub struct Strings {
     pub stair_railing: &'static str,
     pub stair_flip: &'static str,
     pub stair_delete: &'static str,
+    pub roof_title: &'static str,
+    pub roof_style: &'static str,
+    pub roof_none: &'static str,
+    pub roof_gable: &'static str,
+    pub roof_hip: &'static str,
+    pub roof_shed: &'static str,
+    pub roof_mansard: &'static str,
+    pub roof_flat: &'static str,
+    pub roof_pitch: &'static str,
+    pub roof_overhang: &'static str,
+    pub roof_ridge_x: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -390,6 +401,17 @@ static DE: Strings = Strings {
     stair_railing: "Geländer",
     stair_flip: "Richtung spiegeln",
     stair_delete: "Treppe löschen",
+    roof_title: "Dachgenerator",
+    roof_style: "Dachform",
+    roof_none: "Kein Dach",
+    roof_gable: "Satteldach",
+    roof_hip: "Walmdach",
+    roof_shed: "Pultdach",
+    roof_mansard: "Mansarddach",
+    roof_flat: "Flachdach mit Attika",
+    roof_pitch: "Neigung",
+    roof_overhang: "Überstand",
+    roof_ridge_x: "First entlang X",
 };
 
 static EN: Strings = Strings {
@@ -575,4 +597,15 @@ static EN: Strings = Strings {
     stair_railing: "Railing",
     stair_flip: "Flip Turn",
     stair_delete: "Delete Staircase",
+    roof_title: "Roof Generator",
+    roof_style: "Roof Style",
+    roof_none: "No Roof",
+    roof_gable: "Gable Roof",
+    roof_hip: "Hip Roof",
+    roof_shed: "Shed Roof",
+    roof_mansard: "Mansard Roof",
+    roof_flat: "Flat Roof + Parapet",
+    roof_pitch: "Pitch",
+    roof_overhang: "Overhang",
+    roof_ridge_x: "Ridge along X",
 };

@@ -752,6 +752,43 @@ pub fn staircase_footprint_aabb(stair: &Staircase) -> (f64, f64, f64, f64) {
     (min_x, min_z, max_x, max_z)
 }
 
+/// Parametric roof style (FR-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoofStyle {
+    #[default]
+    None,
+    Gable,
+    Hip,
+    Shed,
+    Mansard,
+    FlatParapet,
+}
+
+/// Parametric roof configuration applied over the topmost building level (FR-15).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoofSettings {
+    pub style: RoofStyle,
+    pub pitch_deg: f32,
+    pub overhang_m: f32,
+    pub parapet_height_m: f32,
+    pub color: [u8; 3],
+    pub ridge_along_x: bool,
+}
+
+impl Default for RoofSettings {
+    fn default() -> Self {
+        Self {
+            style: RoofStyle::None,
+            pitch_deg: 32.0,
+            overhang_m: 0.45,
+            parapet_height_m: 0.35,
+            color: [148, 66, 52],
+            ridge_along_x: true,
+        }
+    }
+}
+
 /// Surface material for exterior areas (patios, parking) and pathways.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -901,4 +938,6 @@ pub struct Project {
     pub pathways: Vec<Pathway>,
     #[serde(default)]
     pub staircases: Vec<Staircase>,
+    #[serde(default)]
+    pub roof: RoofSettings,
 }

@@ -626,6 +626,7 @@ mod tests {
             exterior_areas: Default::default(),
             pathways: Default::default(),
             staircases: Default::default(),
+            roof: Default::default(),
         };
 
         let mut conn = Connection::open_in_memory().unwrap();
