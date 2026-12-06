@@ -1288,7 +1288,18 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
         painter.circle_stroke(fp, 9.0, egui::Stroke::new(2.0, egui::Color32::LIGHT_GREEN));
         if let Some(pos) = pointer_pos {
             let (wx, wy) = screen_to_world(pos);
-            let (sx, sy, is_corner_snap) = snap_point_for_draw(wx, wy, editor);
+            let shift_held = ui.input(|i| i.modifiers.shift);
+            let (mut sx, mut sy, is_corner_snap) = snap_point_for_draw(wx, wy, editor);
+            let mut flush_snapped = false;
+            if shift_held {
+                if let Some((fx_s, fy_s)) =
+                    snap_wall_flush(wx, wy, editor, None, f64::from(editor.wall_thickness))
+                {
+                    sx = fx_s;
+                    sy = fy_s;
+                    flush_snapped = true;
+                }
+            }
             let sp = world_to_screen(sx, sy);
             painter.line_segment([fp, sp], egui::Stroke::new(2.0, egui::Color32::LIGHT_GREEN));
             let seg_len = ((sx - fx).powi(2) + (sy - fy).powi(2)).sqrt();
@@ -1304,7 +1315,9 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
                     egui::Color32::LIGHT_GREEN,
                 );
             }
-            let snap_col = if is_corner_snap {
+            let snap_col = if flush_snapped {
+                egui::Color32::from_rgb(90, 220, 255)
+            } else if is_corner_snap {
                 egui::Color32::from_rgb(255, 210, 60)
             } else {
                 egui::Color32::LIGHT_GREEN
@@ -1434,12 +1447,13 @@ fn handle_2d_input(
     world_to_screen: &impl Fn(f64, f64) -> egui::Pos2,
     screen_to_world: &impl Fn(egui::Pos2) -> (f64, f64),
 ) {
-    let (primary_pressed, primary_down, secondary_clicked, alt_held) = ui.input(|i| {
+    let (primary_pressed, primary_down, secondary_clicked, alt_held, shift_held) = ui.input(|i| {
         (
             i.pointer.primary_pressed(),
             i.pointer.primary_down(),
             i.pointer.secondary_clicked(),
             i.modifiers.alt,
+            i.modifiers.shift,
         )
     });
 
@@ -1517,11 +1531,11 @@ fn handle_2d_input(
         editor.context_menu = None;
         if let Some(pos) = pointer_pos {
             if editor.active_draw_from.is_some() {
-                advance_building_mode(editor, pos, screen_to_world);
+                advance_building_mode(editor, pos, shift_held, screen_to_world);
                 return;
             }
             if ctrl_held || editor.tool_mode == ToolMode::DrawWallPoint {
-                handle_ctrl_left_click(editor, pos, world_to_screen, screen_to_world);
+                handle_ctrl_left_click(editor, pos, shift_held, world_to_screen, screen_to_world);
                 return;
             }
             if alt_held || editor.tool_mode == ToolMode::MarqueeSelect {
@@ -1883,7 +1897,21 @@ fn handle_2d_input(
         if let (Some(drag), Some(pos)) = (editor.drag_state.clone(), pointer_pos) {
             let (wx, wy) = screen_to_world(pos);
             let (sx, sy) = match drag.kind {
-                DragHandleKind::Anchor => snap_point_for_drag(wx, wy, editor, &drag),
+                DragHandleKind::Anchor => {
+                    if shift_held {
+                        let thick = editor
+                            .project
+                            .walls
+                            .iter()
+                            .find(|w| w.id == drag.wall_id)
+                            .map(|w| w.thickness)
+                            .unwrap_or(f64::from(editor.wall_thickness));
+                        snap_wall_flush(wx, wy, editor, Some(&drag.wall_id), thick)
+                            .unwrap_or_else(|| snap_point_for_drag(wx, wy, editor, &drag))
+                    } else {
+                        snap_point_for_drag(wx, wy, editor, &drag)
+                    }
+                }
                 _ => (
                     snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width),
                     snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height),
@@ -2026,13 +2054,23 @@ fn start_building_drag(
 fn advance_building_mode(
     editor: &mut EditorState,
     pos: egui::Pos2,
+    shift_held: bool,
     screen_to_world: &impl Fn(egui::Pos2) -> (f64, f64),
 ) {
     let Some((fx, fy)) = editor.active_draw_from else {
         return;
     };
     let (wx, wy) = screen_to_world(pos);
-    let (sx, sy, docked_to_existing) = snap_point_for_draw(wx, wy, editor);
+    let (mut sx, mut sy, mut docked_to_existing) = snap_point_for_draw(wx, wy, editor);
+    if shift_held {
+        if let Some((fx_s, fy_s)) =
+            snap_wall_flush(wx, wy, editor, None, f64::from(editor.wall_thickness))
+        {
+            sx = fx_s;
+            sy = fy_s;
+            docked_to_existing = false;
+        }
+    }
 
     if (fx - sx).abs() > 1e-4 || (fy - sy).abs() > 1e-4 {
         editor.create_two_point_wall(fx, fy, sx, sy);
@@ -2049,6 +2087,7 @@ fn advance_building_mode(
 fn handle_ctrl_left_click(
     editor: &mut EditorState,
     pos: egui::Pos2,
+    shift_held: bool,
     world_to_screen: &impl Fn(f64, f64) -> egui::Pos2,
     screen_to_world: &impl Fn(egui::Pos2) -> (f64, f64),
 ) {
@@ -2075,7 +2114,15 @@ fn handle_ctrl_left_click(
     }
 
     // 3. Ctrl+Click on empty space -> enter building mode at this point
-    let (sx, sy, _) = snap_point_for_draw(wx, wy, editor);
+    let (mut sx, mut sy, _) = snap_point_for_draw(wx, wy, editor);
+    if shift_held {
+        if let Some((fx_s, fy_s)) =
+            snap_wall_flush(wx, wy, editor, None, f64::from(editor.wall_thickness))
+        {
+            sx = fx_s;
+            sy = fy_s;
+        }
+    }
     editor.active_draw_from = Some((sx, sy));
     editor.status = format!("Building from ({sx:.2}m, {sy:.2}m) — Left-click next point (Right-click/Esc to stop)");
 }
@@ -5088,6 +5135,56 @@ fn shift_anchor(a: &mut WallAnchorPoint, sx: f64, sy: f64) {
     }
 }
 
+fn snap_wall_flush(
+    wx: f64,
+    wy: f64,
+    editor: &EditorState,
+    exclude_wall_id: Option<&str>,
+    new_thickness: f64,
+) -> Option<(f64, f64)> {
+    let snap_radius = (24.0_f64 / f64::from(editor.zoom_2d)).max(0.45);
+    let mut best: Option<(f64, f64, f64)> = None;
+    for wall in &editor.project.walls {
+        if wall.level_id != editor.active_level_id
+            || exclude_wall_id.is_some_and(|ex| ex == wall.id)
+        {
+            continue;
+        }
+        let flush_offset = (wall.thickness + new_thickness) * 0.5;
+        for win in wall.anchors.windows(2) {
+            let ax = win[0].pos_x;
+            let ay = win[0].pos_y;
+            let bx = win[1].pos_x;
+            let by = win[1].pos_y;
+            let dx = bx - ax;
+            let dy = by - ay;
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 1e-6 {
+                continue;
+            }
+            let ux = dx / len;
+            let uy = dy / len;
+            let nx = -uy;
+            let ny = ux;
+            let t = (wx - ax) * ux + (wy - ay) * uy;
+            if t < -0.5 || t > len + 0.5 {
+                continue;
+            }
+            let signed_d = (wx - ax) * nx + (wy - ay) * ny;
+            for sign in [-1.0_f64, 1.0_f64] {
+                let target_d = sign * flush_offset;
+                let err = (signed_d - target_d).abs();
+                if err <= snap_radius && best.as_ref().is_none_or(|(_, _, bd)| err < *bd) {
+                    let sx = (ax + ux * t + nx * target_d).clamp(0.0, editor.plan_width);
+                    let sy = (ay + uy * t + ny * target_d).clamp(0.0, editor.plan_height);
+                    best = Some((sx, sy, err));
+                }
+            }
+        }
+    }
+    best.map(|(x, y, _)| (x, y))
+}
+
 fn snap_point_for_draw(wx: f64, wy: f64, editor: &EditorState) -> (f64, f64, bool) {
     let snap_radius = (14.0_f64 / f64::from(editor.zoom_2d)).max(0.25);
     let mut best: Option<(f64, f64, f64)> = None;
@@ -5099,6 +5196,15 @@ fn snap_point_for_draw(wx: f64, wy: f64, editor: &EditorState) -> (f64, f64, boo
             let d = ((wx - a.pos_x).powi(2) + (wy - a.pos_y).powi(2)).sqrt();
             if d <= snap_radius && best.as_ref().is_none_or(|(_, _, bd)| d < *bd) {
                 best = Some((a.pos_x, a.pos_y, d));
+            }
+        }
+        // Wall segment midpoint snap
+        for win in wall.anchors.windows(2) {
+            let mx = (win[0].pos_x + win[1].pos_x) * 0.5;
+            let my = (win[0].pos_y + win[1].pos_y) * 0.5;
+            let d = ((wx - mx).powi(2) + (wy - my).powi(2)).sqrt();
+            if d <= snap_radius && best.as_ref().is_none_or(|(_, _, bd)| d + 0.02 < *bd) {
+                best = Some((mx, my, d + 0.02));
             }
         }
     }
