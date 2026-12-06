@@ -456,21 +456,51 @@ pub fn draw_dock_ui(
     draw_context_menu(ctx, &mut editor);
     draw_project_dialog(ctx, &mut editor);
 
-    // Floating ghost badge while dragging a catalog Door/Window onto a wall
+    // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
         if let Some(pos) = ctx.pointer_latest_pos() {
             let label = match editor.lang {
                 Lang::De => item.name_de.clone(),
                 Lang::En => item.name_en.clone(),
             };
+            let u = editor.unit_system;
+            let len_u = u.len_suffix();
+            let dw = u.meters_to_display_len(item.default_width);
+            let dh = u.meters_to_display_len(item.default_height);
+            let dims = format!("{dw:.2}{len_u} × {dh:.2}{len_u}");
+
             egui::Area::new(egui::Id::new("catalog_drag_ghost"))
                 .order(egui::Order::Tooltip)
                 .interactable(false)
-                .fixed_pos(pos + egui::vec2(14.0, 14.0))
+                .fixed_pos(pos + egui::vec2(16.0, 16.0))
                 .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.label(label);
-                    });
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgba_unmultiplied(28, 32, 39, 238))
+                        .stroke(egui::Stroke::new(1.2, theme::ACCENT_BLUE))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (icon_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(20.0, 20.0),
+                                    egui::Sense::hover(),
+                                );
+                                draw_catalog_icon(ui.painter(), icon_rect, item);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(label)
+                                            .strong()
+                                            .size(12.0)
+                                            .color(theme::TEXT_PRIMARY),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(dims)
+                                            .size(10.5)
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                });
+                            });
+                        });
                 });
         }
     }
@@ -879,7 +909,8 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
 
     // Catalog Drag & Drop preview and placement onto walls
     if let Some(drag_item) = editor.dragging_catalog_item.clone() {
-        let wall_hit = pointer_pos.and_then(|pos| {
+        let drag_pos = ui.ctx().pointer_latest_pos().filter(|p| canvas_rect.contains(*p));
+        let wall_hit = drag_pos.and_then(|pos| {
             let (wx, wy) = screen_to_world(pos);
             find_wall_at_world(wx, wy, editor).map(|(wid, _)| (wid, wx, wy))
         });
@@ -892,9 +923,63 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
                     let hw = drag_item.default_width * 0.5;
                     let p0 = world_to_screen(mid.x - dir.x * hw, mid.y - dir.y * hw);
                     let p1 = world_to_screen(mid.x + dir.x * hw, mid.y + dir.y * hw);
-                    painter.line_segment([p0, p1], egui::Stroke::new(5.0, egui::Color32::LIGHT_GREEN));
+                    let snap_col = egui::Color32::from_rgb(105, 235, 130);
+                    painter.line_segment([p0, p1], egui::Stroke::new(6.0, snap_col));
+
+                    if drag_item.category == CatalogCategory::Door {
+                        // Draw door leaf + 90-degree swing arc preview
+                        let n = (-dir.y, dir.x);
+                        let leaf_end = world_to_screen(
+                            mid.x - dir.x * hw + n.0 * drag_item.default_width,
+                            mid.y - dir.y * hw + n.1 * drag_item.default_width,
+                        );
+                        painter.line_segment([p0, leaf_end], egui::Stroke::new(2.0, snap_col));
+                        let base_angle = dir.y.atan2(dir.x);
+                        let arc_pts: Vec<egui::Pos2> = (0..=16)
+                            .map(|i| {
+                                let a = base_angle + (i as f64 / 16.0) * std::f64::consts::FRAC_PI_2;
+                                world_to_screen(
+                                    mid.x - dir.x * hw + a.cos() * drag_item.default_width,
+                                    mid.y - dir.y * hw + a.sin() * drag_item.default_width,
+                                )
+                            })
+                            .collect();
+                        painter.add(egui::Shape::line(arc_pts, egui::Stroke::new(1.3, snap_col)));
+                    } else {
+                        // Window frame preview
+                        let n = (-dir.y, dir.x);
+                        let off = wall.thickness * 0.5;
+                        let q = vec![
+                            world_to_screen(mid.x - dir.x * hw + n.0 * off, mid.y - dir.y * hw + n.1 * off),
+                            world_to_screen(mid.x + dir.x * hw + n.0 * off, mid.y + dir.y * hw + n.1 * off),
+                            world_to_screen(mid.x + dir.x * hw - n.0 * off, mid.y + dir.y * hw - n.1 * off),
+                            world_to_screen(mid.x - dir.x * hw - n.0 * off, mid.y - dir.y * hw - n.1 * off),
+                        ];
+                        painter.add(egui::Shape::closed_line(q, egui::Stroke::new(2.0, snap_col)));
+                    }
                 }
             }
+        } else if let Some(pos) = drag_pos {
+            // Ghost silhouette at cursor when not yet snapped to a wall
+            let (wx, wy) = screen_to_world(pos);
+            let hw = drag_item.default_width * 0.5;
+            let hd = drag_item.default_depth.max(0.16) * 0.5;
+            let ghost_rect = egui::Rect::from_two_pos(
+                world_to_screen(wx - hw, wy - hd),
+                world_to_screen(wx + hw, wy + hd),
+            );
+            let ghost_col = egui::Color32::from_rgba_unmultiplied(120, 185, 255, 190);
+            painter.rect_filled(
+                ghost_rect,
+                2.0,
+                egui::Color32::from_rgba_unmultiplied(120, 185, 255, 45),
+            );
+            painter.rect_stroke(
+                ghost_rect,
+                2.0,
+                egui::Stroke::new(1.5, ghost_col),
+                egui::StrokeKind::Inside,
+            );
         }
 
         if !ui.input(|i| i.pointer.primary_down()) {
