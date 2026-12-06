@@ -223,6 +223,10 @@ pub struct EditorState {
     pub online_custom_feed: String,
     pub online_assets: Vec<homely_core::assets_online::OnlineAssetEntry>,
     pub online_status: String,
+    pub lua_host: homely_core::plugins::LuaPluginHost,
+    pub lua_script_input: String,
+    pub lua_status: String,
+    pub show_plugins_dialog: bool,
     pub status: String,
     next_id: u64,
 }
@@ -361,6 +365,10 @@ impl Default for EditorState {
             online_custom_feed: String::new(),
             online_assets: Vec::new(),
             online_status: String::new(),
+            lua_host: homely_core::plugins::LuaPluginHost::default(),
+            lua_script_input: "-- Lua 5.4 Sandbox\nhomely.log('Plugin ready')\n".into(),
+            lua_status: String::new(),
+            show_plugins_dialog: false,
             status: "Bereit — Linksklick: Auswählen/Ziehen | Strg+Klick: Wand/Punkt | Rechtsklick: Menü".into(),
             next_id: 100,
         }

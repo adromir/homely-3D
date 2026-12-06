@@ -232,6 +232,7 @@ pub struct Strings {
     pub menu_home_assistant: &'static str,
     pub menu_mobile_sync: &'static str,
     pub menu_online_assets: &'static str,
+    pub menu_lua_plugins: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -458,6 +459,7 @@ static DE: Strings = Strings {
     menu_home_assistant: "Home Assistant Live-Sync...",
     menu_mobile_sync: "Mobile-Scan Sync (Port 8089)...",
     menu_online_assets: "Online-Asset-Katalog (CC0)...",
+    menu_lua_plugins: "Lua-Plugins & Konsole...",
 };
 
 static EN: Strings = Strings {
@@ -677,4 +679,5 @@ static EN: Strings = Strings {
     menu_home_assistant: "Home Assistant Live Sync...",
     menu_mobile_sync: "Mobile Scan Sync (Port 8089)...",
     menu_online_assets: "Online Asset Catalog (CC0)...",
+    menu_lua_plugins: "Lua Plugins & Console...",
 };

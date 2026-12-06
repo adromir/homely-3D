@@ -13,6 +13,7 @@ pub mod export3d;
 pub mod geometry;
 pub mod ha;
 pub mod ipc;
+pub mod plugins;
 pub mod rooms;
 pub mod sh3d;
 pub mod sh3x;

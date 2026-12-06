@@ -534,6 +534,9 @@ pub fn draw_dock_ui(
                 if ui.button("🌐 Assets").on_hover_text(s.menu_online_assets).clicked() {
                     editor.show_online_assets_dialog = true;
                 }
+                if ui.button("🧩 Plugins").on_hover_text(s.menu_lua_plugins).clicked() {
+                    editor.show_plugins_dialog = true;
+                }
             });
         });
 
@@ -801,6 +804,7 @@ pub fn draw_dock_ui(
     draw_ha_dialog(ctx, &mut editor);
     draw_mobile_sync_dialog(ctx, &mut editor);
     draw_online_assets_dialog(ctx, &mut editor);
+    draw_plugins_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -4818,6 +4822,110 @@ fn draw_online_assets_dialog(ctx: &egui::Context, editor: &mut EditorState) {
         });
     if !open {
         editor.show_online_assets_dialog = false;
+    }
+}
+
+fn draw_plugins_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_plugins_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    egui::Window::new(s.menu_lua_plugins)
+        .open(&mut open)
+        .resizable(true)
+        .default_width(500.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Load plugins/*.lua").clicked() {
+                    let dir = std::path::PathBuf::from("plugins");
+                    let ed = editor as &mut EditorState;
+                    match ed.lua_host.load_plugins_dir(&dir, &mut ed.project, &mut ed.history) {
+                        Ok(n) => {
+                            ed.lua_status = format!("Loaded {n} plugin(s)");
+                            ed.dirty_3d = true;
+                        }
+                        Err(e) => ed.lua_status = format!("Plugin error: {e}"),
+                    }
+                }
+                if ui.button("Run Script").clicked() {
+                    let src = editor.lua_script_input.clone();
+                    let ed = editor as &mut EditorState;
+                    match ed.lua_host.run_script(&src, &mut ed.project, &mut ed.history) {
+                        Ok(()) => {
+                            ed.lua_status = "Executed successfully".into();
+                            ed.dirty_3d = true;
+                        }
+                        Err(e) => ed.lua_status = format!("Lua error: {e}"),
+                    }
+                }
+                ui.label(&editor.lua_status);
+            });
+            ui.add(
+                egui::TextEdit::multiline(&mut editor.lua_script_input)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY),
+            );
+            let gens = editor.lua_host.generators();
+            if !gens.is_empty() {
+                ui.separator();
+                ui.label("Registered Generators:");
+                ui.horizontal_wrapped(|ui| {
+                    for g in gens {
+                        if ui.button(&g).clicked() {
+                            let ed = editor as &mut EditorState;
+                            match ed.lua_host.run_generator(&g, &mut ed.project, &mut ed.history) {
+                                Ok(()) => {
+                                    ed.lua_status = format!("Ran generator '{g}'");
+                                    ed.dirty_3d = true;
+                                }
+                                Err(e) => ed.lua_status = e,
+                            }
+                        }
+                    }
+                });
+            }
+            let panels = editor.lua_host.panels();
+            for panel in panels {
+                ui.separator();
+                ui.heading(&panel.title);
+                for w in panel.widgets {
+                    match w {
+                        homely_core::plugins::PluginWidget::Label(t) => {
+                            ui.label(t);
+                        }
+                        homely_core::plugins::PluginWidget::Button { label, .. } => {
+                            let _ = ui.button(label);
+                        }
+                        homely_core::plugins::PluginWidget::Checkbox { label, mut value, .. } => {
+                            ui.checkbox(&mut value, label);
+                        }
+                        homely_core::plugins::PluginWidget::Slider {
+                            label,
+                            mut value,
+                            min,
+                            max,
+                            ..
+                        } => {
+                            ui.add(egui::Slider::new(&mut value, min..=max).text(label));
+                        }
+                    }
+                }
+            }
+            let logs = editor.lua_host.logs();
+            if !logs.is_empty() {
+                ui.separator();
+                ui.label("Logs:");
+                egui::ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
+                    for line in logs.iter().rev().take(20) {
+                        ui.label(line);
+                    }
+                });
+            }
+        });
+    if !open {
+        editor.show_plugins_dialog = false;
     }
 }
 
