@@ -71,6 +71,7 @@ pub enum ToolMode {
     DrawExteriorArea,
     DrawPathway,
     PlaceStaircase,
+    PlaceShape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -161,6 +162,8 @@ pub struct EditorState {
     pub dragging_furniture_id: Option<String>,
     pub selected_staircase_id: Option<String>,
     pub dragging_staircase_id: Option<String>,
+    pub selected_shape_id: Option<String>,
+    pub dragging_shape_id: Option<String>,
     pub selected_room_sig: Option<String>,
     pub selected_floor_zone_id: Option<String>,
     pub selected_exterior_area_id: Option<String>,
@@ -287,6 +290,8 @@ impl Default for EditorState {
             dragging_furniture_id: None,
             selected_staircase_id: None,
             dragging_staircase_id: None,
+            selected_shape_id: None,
+            dragging_shape_id: None,
             selected_room_sig: None,
             selected_floor_zone_id: None,
             selected_exterior_area_id: None,

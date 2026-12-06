@@ -1,8 +1,8 @@
 //! Command pattern and undo/redo transaction history for [`Project`].
 
 use crate::{
-    CoreError, ExteriorArea, FloorZone, FurnitureItem, Level, Opening, Pathway, Project,
-    Staircase, SurfaceFinish, Wall, WallAnchorPoint,
+    CoreError, ExteriorArea, FloorZone, FurnitureItem, Level, Opening, ParametricShape, Pathway,
+    Project, Staircase, SurfaceFinish, Wall, WallAnchorPoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -86,6 +86,11 @@ pub enum ProjectCommand {
     RemoveStaircase {
         stair_id: String,
     },
+    AddShape(ParametricShape),
+    UpdateShape(ParametricShape),
+    RemoveShape {
+        shape_id: String,
+    },
     MoveBuilding {
         wall_ids: Vec<String>,
         furniture_ids: Vec<String>,
@@ -141,6 +146,9 @@ impl ProjectCommand {
             Self::AddStaircase(s) => format!("Add Staircase {}", s.name),
             Self::UpdateStaircase(s) => format!("Edit Staircase {}", s.name),
             Self::RemoveStaircase { stair_id } => format!("Remove Staircase {stair_id}"),
+            Self::AddShape(s) => format!("Add Shape {}", s.name),
+            Self::UpdateShape(s) => format!("Edit Shape {}", s.name),
+            Self::RemoveShape { shape_id } => format!("Remove Shape {shape_id}"),
             Self::MoveBuilding { wall_ids, .. } => format!("Move Building ({} walls)", wall_ids.len()),
             Self::Batch(cmds) => format!("Shared Corner ({} walls)", cmds.len()),
         }
@@ -543,6 +551,30 @@ impl ProjectCommand {
                 let idx = find_index(&project.staircases, stair_id, |s| &s.id, "staircase")?;
                 let removed = project.staircases.remove(idx);
                 Ok(Self::AddStaircase(removed))
+            }
+            Self::AddShape(shape) => {
+                ensure_unique(&project.shapes, &shape.id, |s| &s.id, "shape")?;
+                project.shapes.push(shape.clone());
+                Ok(Self::RemoveShape {
+                    shape_id: shape.id.clone(),
+                })
+            }
+            Self::UpdateShape(shape) => {
+                let existing = project
+                    .shapes
+                    .iter_mut()
+                    .find(|s| s.id == shape.id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "shape",
+                        id: shape.id.clone(),
+                    })?;
+                let prev = std::mem::replace(existing, shape.clone());
+                Ok(Self::UpdateShape(prev))
+            }
+            Self::RemoveShape { shape_id } => {
+                let idx = find_index(&project.shapes, shape_id, |s| &s.id, "shape")?;
+                let removed = project.shapes.remove(idx);
+                Ok(Self::AddShape(removed))
             }
             Self::MoveBuilding {
                 wall_ids,

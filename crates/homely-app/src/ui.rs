@@ -24,8 +24,8 @@ use homely_core::svg::export_level_svg;
 use homely_core::{
     compute_staircase_steps, staircase_footprint_aabb, BuildingPreset, CatalogCategory, CatalogItem,
     ExteriorArea, ExteriorMaterial, FloorZone, FurnitureItem, Level, Opening, OpeningType,
-    PaintStyle, Pathway, PointType, RoofStyle, StairStyle, Staircase, SurfaceFinish,
-    SurfaceTexture, TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint,
+    PaintStyle, ParametricShape, Pathway, PointType, RoofStyle, ShapeKind, StairStyle, Staircase,
+    SurfaceFinish, SurfaceTexture, TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint,
     METERS_PER_FOOT,
 };
 use std::path::Path;
@@ -125,6 +125,10 @@ pub fn draw_dock_ui(
             editor.execute_cmd(ProjectCommand::RemoveStaircase { stair_id: sid });
             editor.selected_staircase_id = None;
             editor.status = "Removed staircase.".into();
+        } else if let Some(shid) = editor.selected_shape_id.clone() {
+            editor.execute_cmd(ProjectCommand::RemoveShape { shape_id: shid });
+            editor.selected_shape_id = None;
+            editor.status = "Removed shape.".into();
         } else {
             delete_selected_point(&mut editor);
         }
@@ -488,6 +492,22 @@ pub fn draw_dock_ui(
             .clicked()
             {
                 editor.tool_mode = ToolMode::PlaceStaircase;
+                editor.active_draw_from = None;
+                editor.floor_zone_points.clear();
+                editor.exterior_draw_points.clear();
+            }
+            ui.add_space(3.0);
+
+            if tool_button(
+                ui,
+                ToolIcon::ShapeCube,
+                s.tool_shape,
+                editor.tool_mode == ToolMode::PlaceShape,
+                true,
+            )
+            .clicked()
+            {
+                editor.tool_mode = ToolMode::PlaceShape;
                 editor.active_draw_from = None;
                 editor.floor_zone_points.clear();
                 editor.exterior_draw_points.clear();
@@ -1318,6 +1338,63 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
         }
     }
 
+    // Draw parametric shapes on active level (FR-16)
+    for sh in editor
+        .project
+        .shapes
+        .iter()
+        .filter(|s| s.level_id == editor.active_level_id)
+    {
+        let is_sel = editor.selected_shape_id.as_deref() == Some(&sh.id);
+        let fill = egui::Color32::from_rgba_unmultiplied(
+            sh.color[0],
+            sh.color[1],
+            sh.color[2],
+            if is_sel { 160 } else { 110 },
+        );
+        let stroke = if is_sel {
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(100, 210, 255))
+        } else {
+            egui::Stroke::new(1.2, egui::Color32::from_gray(220))
+        };
+        let cp = world_to_screen(sh.pos_x, sh.pos_z);
+        match sh.kind {
+            ShapeKind::Box => {
+                let hw = sh.width * 0.5;
+                let hd = sh.depth * 0.5;
+                let c = sh.rot_y.cos();
+                let sn = sh.rot_y.sin();
+                let pts = [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
+                    .into_iter()
+                    .map(|(lx, lz)| world_to_screen(sh.pos_x + lx * c + lz * sn, sh.pos_z - lx * sn + lz * c))
+                    .collect();
+                painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+            }
+            ShapeKind::Cylinder | ShapeKind::Cone => {
+                let r_px = ((sh.width * 0.5) as f32 * zoom).max(5.0);
+                painter.circle(cp, r_px, fill, stroke);
+            }
+            ShapeKind::Prism => {
+                let r = sh.width * 0.5;
+                let n = sh.sides.max(3) as usize;
+                let pts = (0..n)
+                    .map(|i| {
+                        let a = sh.rot_y + (i as f64 / n as f64) * std::f64::consts::TAU;
+                        world_to_screen(sh.pos_x + a.cos() * r, sh.pos_z + a.sin() * r)
+                    })
+                    .collect();
+                painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+            }
+        }
+        painter.text(
+            cp,
+            egui::Align2::CENTER_CENTER,
+            &sh.name,
+            egui::FontId::proportional(10.0),
+            egui::Color32::WHITE,
+        );
+    }
+
     let pointer_pos = response.hover_pos().filter(|p| canvas_rect.contains(*p));
     let ctrl_held = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
@@ -1725,6 +1802,33 @@ fn handle_2d_input(
                 editor.selection_box = Some(((wx, wy), (wx, wy)));
                 return;
             }
+            if editor.tool_mode == ToolMode::PlaceShape {
+                let (wx, wy) = screen_to_world(pos);
+                let sx = snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width);
+                let sy = snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height);
+                let id = editor.alloc_id("shape");
+                let num = editor.project.shapes.len() + 1;
+                let shape = ParametricShape {
+                    id: id.clone(),
+                    name: format!("Shape {num}"),
+                    level_id: editor.active_level_id.clone(),
+                    kind: ShapeKind::Box,
+                    pos_x: sx,
+                    pos_y: 0.0,
+                    pos_z: sy,
+                    rot_y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                    depth: 1.0,
+                    sides: 6,
+                    texture: SurfaceTexture::Concrete,
+                    color: [195, 192, 185],
+                };
+                editor.execute_cmd(ProjectCommand::AddShape(shape));
+                editor.selected_shape_id = Some(id);
+                editor.tool_mode = ToolMode::Select;
+                return;
+            }
             if editor.tool_mode == ToolMode::PlaceStaircase {
                 let (wx, wy) = screen_to_world(pos);
                 let sx = snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width);
@@ -1880,6 +1984,27 @@ fn handle_2d_input(
                 } else if let Some(hit) = hit_test_selected_poly_handle(editor, pos, world_to_screen) {
                     editor.dragging_poly_handle = Some(hit);
                     return;
+                } else if let Some(shid) = editor
+                    .project
+                    .shapes
+                    .iter()
+                    .rev()
+                    .find(|s| {
+                        s.level_id == editor.active_level_id
+                            && (wx - s.pos_x).abs() <= s.width * 0.5 + 0.1
+                            && (wy - s.pos_z).abs() <= s.depth.max(s.width) * 0.5 + 0.1
+                    })
+                    .map(|s| s.id.clone())
+                {
+                    editor.selected_shape_id = Some(shid.clone());
+                    editor.dragging_shape_id = Some(shid);
+                    editor.selected_staircase_id = None;
+                    editor.selected_furniture_id = None;
+                    editor.selected_wall_id = None;
+                    editor.selected_anchor_index = None;
+                    editor.selected_opening_id = None;
+                    editor.selected_floor_zone_id = None;
+                    return;
                 } else if let Some(sid) = editor
                     .project
                     .staircases
@@ -1988,6 +2113,26 @@ fn handle_2d_input(
             }
 
             editor.drag_state = started_drag;
+        }
+    }
+
+    // Active shape drag
+    if let Some(shid) = editor.dragging_shape_id.clone() {
+        if primary_down {
+            if let Some(pos) = pointer_pos {
+                let (wx, wy) = screen_to_world(pos);
+                let sx = snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width);
+                let sy = snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height);
+                if let Some(sh) = editor.project.shapes.iter_mut().find(|s| s.id == shid) {
+                    sh.pos_x = sx;
+                    sh.pos_z = sy;
+                    editor.dirty_3d = true;
+                }
+            }
+            return;
+        } else {
+            editor.dragging_shape_id = None;
+            return;
         }
     }
 
@@ -3361,6 +3506,7 @@ enum ToolIcon {
     ExtArea,
     PathRoad,
     Stairs,
+    ShapeCube,
     Trash,
     Cross,
 }
@@ -3486,6 +3632,19 @@ fn draw_vector_icon(p: &egui::Painter, r: egui::Rect, icon: ToolIcon, color: egu
                 pt(0.88, 0.22),
             ];
             p.add(egui::Shape::line(pts, s));
+        }
+        ToolIcon::ShapeCube => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(pt(0.22, 0.30), pt(0.68, 0.78)),
+                1.0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment([pt(0.22, 0.30), pt(0.40, 0.16)], s);
+            p.line_segment([pt(0.68, 0.30), pt(0.84, 0.16)], s);
+            p.line_segment([pt(0.68, 0.78), pt(0.84, 0.62)], s);
+            p.line_segment([pt(0.40, 0.16), pt(0.84, 0.16)], s);
+            p.line_segment([pt(0.84, 0.16), pt(0.84, 0.62)], s);
         }
         ToolIcon::Trash => {
             p.line_segment([pt(0.2, 0.28), pt(0.8, 0.28)], s);
@@ -5437,6 +5596,113 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
             if ui.button(s.stair_delete).clicked() {
                 editor.execute_cmd(ProjectCommand::RemoveStaircase { stair_id: sid });
                 editor.selected_staircase_id = None;
+            }
+        }
+    }
+
+    if let Some(shid) = editor.selected_shape_id.clone() {
+        if let Some(mut sh) = editor.project.shapes.iter().find(|s| s.id == shid).cloned() {
+            ui.separator();
+            ui.heading(s.shape_title);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.object_name));
+                changed |= ui.text_edit_singleline(&mut sh.name).changed();
+            });
+            let kind_label = |k: ShapeKind| -> &'static str {
+                match k {
+                    ShapeKind::Box => s.shape_box,
+                    ShapeKind::Cylinder => s.shape_cylinder,
+                    ShapeKind::Prism => s.shape_prism,
+                    ShapeKind::Cone => s.shape_cone,
+                }
+            };
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.shape_kind));
+                egui::ComboBox::from_id_salt(format!("shape_kind_{shid}"))
+                    .selected_text(kind_label(sh.kind))
+                    .show_ui(ui, |ui| {
+                        for k in [
+                            ShapeKind::Box,
+                            ShapeKind::Cylinder,
+                            ShapeKind::Prism,
+                            ShapeKind::Cone,
+                        ] {
+                            changed |= ui.selectable_value(&mut sh.kind, k, kind_label(k)).changed();
+                        }
+                    });
+            });
+            changed |= draw_floor_finish_simple(
+                ui,
+                s,
+                &format!("shape_fin_{shid}"),
+                &mut sh.texture,
+                &mut sh.color,
+            );
+            let u = editor.unit_system;
+            let len_u = u.len_suffix();
+            let mut dx = u.meters_to_display_len(sh.pos_x);
+            let mut dy = u.meters_to_display_len(sh.pos_y);
+            let mut dz = u.meters_to_display_len(sh.pos_z);
+            let mut dw = u.meters_to_display_len(sh.width);
+            let mut dh = u.meters_to_display_len(sh.height);
+            let mut dd = u.meters_to_display_len(sh.depth);
+            ui.horizontal(|ui| {
+                ui.label("X:");
+                if ui.add(egui::DragValue::new(&mut dx).speed(0.05).fixed_decimals(2).suffix(len_u)).changed() {
+                    sh.pos_x = u.display_len_to_meters(dx).clamp(0.0, editor.plan_width);
+                    changed = true;
+                }
+                ui.label("Z:");
+                if ui.add(egui::DragValue::new(&mut dz).speed(0.05).fixed_decimals(2).suffix(len_u)).changed() {
+                    sh.pos_z = u.display_len_to_meters(dz).clamp(0.0, editor.plan_height);
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.opening_elevation));
+                if ui.add(egui::DragValue::new(&mut dy).speed(0.05).range(0.0..=10.0).fixed_decimals(2).suffix(len_u)).changed() {
+                    sh.pos_y = u.display_len_to_meters(dy);
+                    changed = true;
+                }
+                let mut deg = sh.rot_y.to_degrees();
+                ui.label("°:");
+                if ui.add(egui::DragValue::new(&mut deg).speed(1.0).range(-360.0..=360.0).fixed_decimals(1).suffix("°")).changed() {
+                    sh.rot_y = deg.to_radians();
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("W:");
+                if ui.add(egui::DragValue::new(&mut dw).speed(0.05).range(0.05..=30.0).fixed_decimals(2).suffix(len_u)).changed() {
+                    sh.width = u.display_len_to_meters(dw);
+                    changed = true;
+                }
+                ui.label("H:");
+                if ui.add(egui::DragValue::new(&mut dh).speed(0.05).range(0.05..=30.0).fixed_decimals(2).suffix(len_u)).changed() {
+                    sh.height = u.display_len_to_meters(dh);
+                    changed = true;
+                }
+                if sh.kind == ShapeKind::Box {
+                    ui.label("D:");
+                    if ui.add(egui::DragValue::new(&mut dd).speed(0.05).range(0.05..=30.0).fixed_decimals(2).suffix(len_u)).changed() {
+                        sh.depth = u.display_len_to_meters(dd);
+                        changed = true;
+                    }
+                }
+            });
+            if sh.kind == ShapeKind::Prism {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}:", s.shape_sides));
+                    changed |= ui.add(egui::DragValue::new(&mut sh.sides).range(3..=24)).changed();
+                });
+            }
+            if changed {
+                editor.execute_cmd(ProjectCommand::UpdateShape(sh));
+            }
+            if ui.button(s.shape_delete).clicked() {
+                editor.execute_cmd(ProjectCommand::RemoveShape { shape_id: shid });
+                editor.selected_shape_id = None;
             }
         }
     }

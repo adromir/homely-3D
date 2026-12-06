@@ -209,6 +209,15 @@ pub struct Strings {
     pub roof_pitch: &'static str,
     pub roof_overhang: &'static str,
     pub roof_ridge_x: &'static str,
+    pub tool_shape: &'static str,
+    pub shape_title: &'static str,
+    pub shape_kind: &'static str,
+    pub shape_box: &'static str,
+    pub shape_cylinder: &'static str,
+    pub shape_prism: &'static str,
+    pub shape_cone: &'static str,
+    pub shape_sides: &'static str,
+    pub shape_delete: &'static str,
 }
 
 pub fn tr(lang: Lang) -> &'static Strings {
@@ -412,6 +421,15 @@ static DE: Strings = Strings {
     roof_pitch: "Neigung",
     roof_overhang: "Überstand",
     roof_ridge_x: "First entlang X",
+    tool_shape: "Form / Objekt",
+    shape_title: "Grundkörper",
+    shape_kind: "Form",
+    shape_box: "Quader",
+    shape_cylinder: "Zylinder",
+    shape_prism: "Prisma",
+    shape_cone: "Kegel",
+    shape_sides: "Seiten",
+    shape_delete: "Form löschen",
 };
 
 static EN: Strings = Strings {
@@ -608,4 +626,13 @@ static EN: Strings = Strings {
     roof_pitch: "Pitch",
     roof_overhang: "Overhang",
     roof_ridge_x: "Ridge along X",
+    tool_shape: "Shape",
+    shape_title: "Parametric Shape",
+    shape_kind: "Kind",
+    shape_box: "Box",
+    shape_cylinder: "Cylinder",
+    shape_prism: "Prism",
+    shape_cone: "Cone",
+    shape_sides: "Sides",
+    shape_delete: "Delete Shape",
 };

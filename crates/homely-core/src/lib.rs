@@ -752,6 +752,36 @@ pub fn staircase_footprint_aabb(stair: &Staircase) -> (f64, f64, f64, f64) {
     (min_x, min_z, max_x, max_z)
 }
 
+/// Kind of procedural 3D shape primitive (FR-16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    #[default]
+    Box,
+    Cylinder,
+    Prism,
+    Cone,
+}
+
+/// A procedural 3D shape / built-in element placed on a building level (FR-16).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParametricShape {
+    pub id: String,
+    pub name: String,
+    pub level_id: String,
+    pub kind: ShapeKind,
+    pub pos_x: f64,
+    pub pos_y: f64,
+    pub pos_z: f64,
+    pub rot_y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub depth: f64,
+    pub sides: u32,
+    pub texture: SurfaceTexture,
+    pub color: [u8; 3],
+}
+
 /// Parametric roof style (FR-15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -940,4 +970,6 @@ pub struct Project {
     pub staircases: Vec<Staircase>,
     #[serde(default)]
     pub roof: RoofSettings,
+    #[serde(default)]
+    pub shapes: Vec<ParametricShape>,
 }

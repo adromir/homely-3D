@@ -16,7 +16,7 @@ use homely_core::rooms::{detect_rooms, point_in_polygon, room_signature, triangu
 use homely_core::{
     builtin_catalog, compute_staircase_steps, sample_terrain_height, staircase_footprint_aabb,
     ExteriorMaterial, Opening, OpeningType, PaintStyle, Project, RoofSettings, RoofStyle,
-    StairStyle, SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
+    ShapeKind, StairStyle, SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
 };
 
 /// Bevy plugin that spawns the `Homely 3D — 3D Viewer` window and keeps 3D geometry in sync.
@@ -856,6 +856,48 @@ fn rebuild_3d_scene(
                     }
                 }
             }
+        }
+
+        // Parametric shapes / built-ins on this level (FR-16)
+        for sh in state
+            .project
+            .shapes
+            .iter()
+            .filter(|s| s.level_id == level.id)
+        {
+            let w = sh.width.max(0.05) as f32;
+            let h = sh.height.max(0.05) as f32;
+            let d = sh.depth.max(0.05) as f32;
+            let finish = SurfaceFinish {
+                texture: sh.texture,
+                secondary_texture: None,
+                paint_style: PaintStyle::Solid,
+                primary_color: sh.color,
+                secondary_color: sh.color,
+                trim_width_m: 0.12,
+            };
+            let mat = create_finish_material(&finish, h, false, &mut images, &mut materials);
+            let mesh = match sh.kind {
+                ShapeKind::Box => Mesh::from(Cuboid::new(w, h, d)),
+                ShapeKind::Cylinder => Mesh::from(Cylinder::new(w * 0.5, h)),
+                ShapeKind::Prism => Mesh::from(
+                    Cylinder::new(w * 0.5, h)
+                        .mesh()
+                        .resolution(sh.sides.max(3)),
+                ),
+                ShapeKind::Cone => Mesh::from(Cone::new(w * 0.5, h)),
+            };
+            commands.spawn((
+                SceneMesh3d,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(mat),
+                Transform::from_xyz(
+                    sh.pos_x as f32,
+                    level_elev + sh.pos_y as f32 + h * 0.5,
+                    sh.pos_z as f32,
+                )
+                .with_rotation(Quat::from_rotation_y(sh.rot_y as f32)),
+            ));
         }
     }
 
