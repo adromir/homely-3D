@@ -2,7 +2,7 @@
 
 use crate::{
     CoreError, ExteriorArea, FloorZone, FurnitureItem, Level, Opening, Pathway, Project,
-    SurfaceFinish, Wall, WallAnchorPoint,
+    Staircase, SurfaceFinish, Wall, WallAnchorPoint,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +81,11 @@ pub enum ProjectCommand {
     RemoveFurniture {
         item_id: String,
     },
+    AddStaircase(Staircase),
+    UpdateStaircase(Staircase),
+    RemoveStaircase {
+        stair_id: String,
+    },
     MoveBuilding {
         wall_ids: Vec<String>,
         furniture_ids: Vec<String>,
@@ -133,6 +138,9 @@ impl ProjectCommand {
             Self::PlaceFurniture(f) => format!("Place {}", f.catalog_item_id),
             Self::UpdateFurniture(f) => format!("Edit {}", f.name),
             Self::RemoveFurniture { item_id } => format!("Remove {item_id}"),
+            Self::AddStaircase(s) => format!("Add Staircase {}", s.name),
+            Self::UpdateStaircase(s) => format!("Edit Staircase {}", s.name),
+            Self::RemoveStaircase { stair_id } => format!("Remove Staircase {stair_id}"),
             Self::MoveBuilding { wall_ids, .. } => format!("Move Building ({} walls)", wall_ids.len()),
             Self::Batch(cmds) => format!("Shared Corner ({} walls)", cmds.len()),
         }
@@ -511,6 +519,30 @@ impl ProjectCommand {
                 let idx = find_index(&project.furniture, item_id, |f| &f.id, "furniture")?;
                 let removed = project.furniture.remove(idx);
                 Ok(Self::PlaceFurniture(removed))
+            }
+            Self::AddStaircase(stair) => {
+                ensure_unique(&project.staircases, &stair.id, |s| &s.id, "staircase")?;
+                project.staircases.push(stair.clone());
+                Ok(Self::RemoveStaircase {
+                    stair_id: stair.id.clone(),
+                })
+            }
+            Self::UpdateStaircase(stair) => {
+                let existing = project
+                    .staircases
+                    .iter_mut()
+                    .find(|s| s.id == stair.id)
+                    .ok_or_else(|| CoreError::NotFound {
+                        kind: "staircase",
+                        id: stair.id.clone(),
+                    })?;
+                let prev = std::mem::replace(existing, stair.clone());
+                Ok(Self::UpdateStaircase(prev))
+            }
+            Self::RemoveStaircase { stair_id } => {
+                let idx = find_index(&project.staircases, stair_id, |s| &s.id, "staircase")?;
+                let removed = project.staircases.remove(idx);
+                Ok(Self::AddStaircase(removed))
             }
             Self::MoveBuilding {
                 wall_ids,

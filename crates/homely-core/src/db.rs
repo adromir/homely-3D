@@ -625,6 +625,7 @@ mod tests {
             terrain: Default::default(),
             exterior_areas: Default::default(),
             pathways: Default::default(),
+            staircases: Default::default(),
         };
 
         let mut conn = Connection::open_in_memory().unwrap();

@@ -22,10 +22,10 @@ use homely_core::rooms::{
 use homely_core::sh3x::{load_sh3x, save_sh3x};
 use homely_core::svg::export_level_svg;
 use homely_core::{
-    BuildingPreset, CatalogCategory, CatalogItem, ExteriorArea, ExteriorMaterial, FloorZone,
-    FurnitureItem, Level, Opening, OpeningType, PaintStyle, Pathway, PointType, SurfaceFinish,
-    SurfaceTexture, TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint,
-    METERS_PER_FOOT,
+    compute_staircase_steps, staircase_footprint_aabb, BuildingPreset, CatalogCategory, CatalogItem,
+    ExteriorArea, ExteriorMaterial, FloorZone, FurnitureItem, Level, Opening, OpeningType,
+    PaintStyle, Pathway, PointType, StairStyle, Staircase, SurfaceFinish, SurfaceTexture,
+    TerrainTexture, Transform3D, UnitSystem, Wall, WallAnchorPoint, METERS_PER_FOOT,
 };
 use std::path::Path;
 
@@ -120,6 +120,10 @@ pub fn draw_dock_ui(
             editor.execute_cmd(ProjectCommand::RemoveFurniture { item_id: fid });
             editor.selected_furniture_id = None;
             editor.status = "Removed furniture.".into();
+        } else if let Some(sid) = editor.selected_staircase_id.clone() {
+            editor.execute_cmd(ProjectCommand::RemoveStaircase { stair_id: sid });
+            editor.selected_staircase_id = None;
+            editor.status = "Removed staircase.".into();
         } else {
             delete_selected_point(&mut editor);
         }
@@ -467,6 +471,22 @@ pub fn draw_dock_ui(
             .clicked()
             {
                 editor.tool_mode = ToolMode::DrawPathway;
+                editor.active_draw_from = None;
+                editor.floor_zone_points.clear();
+                editor.exterior_draw_points.clear();
+            }
+            ui.add_space(3.0);
+
+            if tool_button(
+                ui,
+                ToolIcon::Stairs,
+                s.tool_stairs,
+                editor.tool_mode == ToolMode::PlaceStaircase,
+                true,
+            )
+            .clicked()
+            {
+                editor.tool_mode = ToolMode::PlaceStaircase;
                 editor.active_draw_from = None;
                 editor.floor_zone_points.clear();
                 editor.exterior_draw_points.clear();
@@ -1256,6 +1276,47 @@ fn draw_2d_floorplan(ui: &mut egui::Ui, editor: &mut EditorState) {
         );
     }
 
+    // Draw staircases on active level (FR-13)
+    for stair in editor
+        .project
+        .staircases
+        .iter()
+        .filter(|st| st.level_id == editor.active_level_id)
+    {
+        let steps = compute_staircase_steps(stair);
+        let is_s_sel = editor.selected_staircase_id.as_deref() == Some(&stair.id);
+        let s_fill = if is_s_sel {
+            egui::Color32::from_rgba_unmultiplied(105, 185, 255, 130)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(185, 155, 110, 120)
+        };
+        let s_stroke = if is_s_sel {
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(100, 210, 255))
+        } else {
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(230, 200, 155))
+        };
+        for st in &steps {
+            let hw = st.width * 0.5;
+            let hd = st.depth * 0.5;
+            let c = st.rot_y.cos();
+            let sn = st.rot_y.sin();
+            let corners = [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
+                .into_iter()
+                .map(|(lx, lz)| world_to_screen(st.cx + lx * c + lz * sn, st.cz - lx * sn + lz * c))
+                .collect();
+            painter.add(egui::Shape::convex_polygon(corners, s_fill, s_stroke));
+        }
+        if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
+            painter.line_segment(
+                [
+                    world_to_screen(first.cx, first.cz),
+                    world_to_screen(last.cx, last.cz),
+                ],
+                egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 235, 150)),
+            );
+        }
+    }
+
     let pointer_pos = response.hover_pos().filter(|p| canvas_rect.contains(*p));
     let ctrl_held = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
@@ -1663,6 +1724,39 @@ fn handle_2d_input(
                 editor.selection_box = Some(((wx, wy), (wx, wy)));
                 return;
             }
+            if editor.tool_mode == ToolMode::PlaceStaircase {
+                let (wx, wy) = screen_to_world(pos);
+                let sx = snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width);
+                let sy = snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height);
+                let total_rise = editor
+                    .project
+                    .levels
+                    .iter()
+                    .find(|l| l.id == editor.active_level_id)
+                    .map(|l| l.height + l.floor_slab_thickness)
+                    .unwrap_or(2.8);
+                let id = editor.alloc_id("stair");
+                let num = editor.project.staircases.len() + 1;
+                let stair = Staircase {
+                    id: id.clone(),
+                    name: format!("Stair {num}"),
+                    level_id: editor.active_level_id.clone(),
+                    style: StairStyle::Straight,
+                    pos_x: sx,
+                    pos_z: sy,
+                    rot_y: 0.0,
+                    width: 1.0,
+                    total_rise,
+                    tread_depth: 0.26,
+                    step_count: 14,
+                    has_railing: true,
+                    flip_turn: false,
+                };
+                editor.execute_cmd(ProjectCommand::AddStaircase(stair));
+                editor.selected_staircase_id = Some(id);
+                editor.tool_mode = ToolMode::Select;
+                return;
+            }
             if editor.tool_mode == ToolMode::DrawExteriorArea
                 || editor.tool_mode == ToolMode::DrawPathway
             {
@@ -1785,6 +1879,28 @@ fn handle_2d_input(
                 } else if let Some(hit) = hit_test_selected_poly_handle(editor, pos, world_to_screen) {
                     editor.dragging_poly_handle = Some(hit);
                     return;
+                } else if let Some(sid) = editor
+                    .project
+                    .staircases
+                    .iter()
+                    .rev()
+                    .find(|st| {
+                        if st.level_id != editor.active_level_id {
+                            return false;
+                        }
+                        let (x0, z0, x1, z1) = staircase_footprint_aabb(st);
+                        wx >= x0 - 0.1 && wx <= x1 + 0.1 && wy >= z0 - 0.1 && wy <= z1 + 0.1
+                    })
+                    .map(|st| st.id.clone())
+                {
+                    editor.selected_staircase_id = Some(sid.clone());
+                    editor.dragging_staircase_id = Some(sid);
+                    editor.selected_furniture_id = None;
+                    editor.selected_wall_id = None;
+                    editor.selected_anchor_index = None;
+                    editor.selected_opening_id = None;
+                    editor.selected_floor_zone_id = None;
+                    return;
                 } else if let Some(fid) = find_furniture_at_world(wx, wy, editor) {
                     editor.selected_furniture_id = Some(fid.clone());
                     editor.dragging_furniture_id = Some(fid);
@@ -1871,6 +1987,26 @@ fn handle_2d_input(
             }
 
             editor.drag_state = started_drag;
+        }
+    }
+
+    // Active staircase drag
+    if let Some(sid) = editor.dragging_staircase_id.clone() {
+        if primary_down {
+            if let Some(pos) = pointer_pos {
+                let (wx, wy) = screen_to_world(pos);
+                let sx = snap_grid(wx, editor.unit_system).clamp(0.0, editor.plan_width);
+                let sy = snap_grid(wy, editor.unit_system).clamp(0.0, editor.plan_height);
+                if let Some(st) = editor.project.staircases.iter_mut().find(|s| s.id == sid) {
+                    st.pos_x = sx;
+                    st.pos_z = sy;
+                    editor.dirty_3d = true;
+                }
+            }
+            return;
+        } else {
+            editor.dragging_staircase_id = None;
+            return;
         }
     }
 
@@ -3223,6 +3359,7 @@ enum ToolIcon {
     FloorRect,
     ExtArea,
     PathRoad,
+    Stairs,
     Trash,
     Cross,
 }
@@ -3335,6 +3472,19 @@ fn draw_vector_icon(p: &egui::Painter, r: egui::Rect, icon: ToolIcon, color: egu
             p.line_segment([pt(0.50, 0.45), pt(0.82, 0.25)], s);
             p.line_segment([pt(0.28, 0.85), pt(0.58, 0.55)], egui::Stroke::new(1.0, color));
             p.line_segment([pt(0.58, 0.55), pt(0.88, 0.35)], egui::Stroke::new(1.0, color));
+        }
+        ToolIcon::Stairs => {
+            let pts = vec![
+                pt(0.15, 0.82),
+                pt(0.35, 0.82),
+                pt(0.35, 0.62),
+                pt(0.55, 0.62),
+                pt(0.55, 0.42),
+                pt(0.75, 0.42),
+                pt(0.75, 0.22),
+                pt(0.88, 0.22),
+            ];
+            p.add(egui::Shape::line(pts, s));
         }
         ToolIcon::Trash => {
             p.line_segment([pt(0.2, 0.28), pt(0.8, 0.28)], s);
@@ -5117,6 +5267,106 @@ fn draw_inspector(ui: &mut egui::Ui, editor: &mut EditorState) {
             if ui.button(s.furn_delete).clicked() {
                 editor.execute_cmd(ProjectCommand::RemoveFurniture { item_id: fid });
                 editor.selected_furniture_id = None;
+            }
+        }
+    }
+
+    if let Some(sid) = editor.selected_staircase_id.clone() {
+        if let Some(mut st) = editor.project.staircases.iter().find(|s| s.id == sid).cloned() {
+            ui.separator();
+            ui.heading(s.stair_title);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.object_name));
+                changed |= ui.text_edit_singleline(&mut st.name).changed();
+            });
+            let style_label = |ty: StairStyle| -> &'static str {
+                match ty {
+                    StairStyle::Straight => s.stair_straight,
+                    StairStyle::LShaped => s.stair_l,
+                    StairStyle::UShaped => s.stair_u,
+                    StairStyle::Spiral => s.stair_spiral,
+                }
+            };
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.stair_style));
+                egui::ComboBox::from_id_salt(format!("stair_style_{sid}"))
+                    .selected_text(style_label(st.style))
+                    .show_ui(ui, |ui| {
+                        for ty in [
+                            StairStyle::Straight,
+                            StairStyle::LShaped,
+                            StairStyle::UShaped,
+                            StairStyle::Spiral,
+                        ] {
+                            changed |= ui.selectable_value(&mut st.style, ty, style_label(ty)).changed();
+                        }
+                    });
+            });
+            let u = editor.unit_system;
+            let len_u = u.len_suffix();
+            let mut dx = u.meters_to_display_len(st.pos_x);
+            let mut dz = u.meters_to_display_len(st.pos_z);
+            let mut dw = u.meters_to_display_len(st.width);
+            let mut dr = u.meters_to_display_len(st.total_rise);
+            let mut dt = u.meters_to_display_len(st.tread_depth);
+            ui.horizontal(|ui| {
+                ui.label("X:");
+                if ui.add(egui::DragValue::new(&mut dx).speed(0.05).fixed_decimals(2).suffix(len_u)).changed() {
+                    st.pos_x = u.display_len_to_meters(dx).clamp(0.0, editor.plan_width);
+                    changed = true;
+                }
+                ui.label("Z:");
+                if ui.add(egui::DragValue::new(&mut dz).speed(0.05).fixed_decimals(2).suffix(len_u)).changed() {
+                    st.pos_z = u.display_len_to_meters(dz).clamp(0.0, editor.plan_height);
+                    changed = true;
+                }
+            });
+            let mut deg = st.rot_y.to_degrees();
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.furn_rotation));
+                if ui.add(egui::DragValue::new(&mut deg).speed(1.0).range(-360.0..=360.0).fixed_decimals(1).suffix("°")).changed() {
+                    st.rot_y = deg.to_radians();
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.opening_width));
+                if ui.add(egui::DragValue::new(&mut dw).speed(0.05).range(0.5..=4.0).fixed_decimals(2).suffix(len_u)).changed() {
+                    st.width = u.display_len_to_meters(dw);
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.stair_steps));
+                changed |= ui.add(egui::DragValue::new(&mut st.step_count).range(3..=40)).changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.stair_tread));
+                if ui.add(egui::DragValue::new(&mut dt).speed(0.01).range(0.15..=1.5).fixed_decimals(2).suffix(len_u)).changed() {
+                    st.tread_depth = u.display_len_to_meters(dt);
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", s.stair_rise));
+                if ui.add(egui::DragValue::new(&mut dr).speed(0.05).range(0.5..=12.0).fixed_decimals(2).suffix(len_u)).changed() {
+                    st.total_rise = u.display_len_to_meters(dr);
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut st.has_railing, s.stair_railing).changed();
+                if st.style != StairStyle::Straight {
+                    changed |= ui.checkbox(&mut st.flip_turn, s.stair_flip).changed();
+                }
+            });
+            if changed {
+                editor.execute_cmd(ProjectCommand::UpdateStaircase(st));
+            }
+            if ui.button(s.stair_delete).clicked() {
+                editor.execute_cmd(ProjectCommand::RemoveStaircase { stair_id: sid });
+                editor.selected_staircase_id = None;
             }
         }
     }

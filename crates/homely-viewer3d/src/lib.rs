@@ -14,8 +14,9 @@ use homely_core::geometry::{
 };
 use homely_core::rooms::{detect_rooms, point_in_polygon, room_signature, triangulate_polygon};
 use homely_core::{
-    builtin_catalog, sample_terrain_height, ExteriorMaterial, Opening, OpeningType, PaintStyle,
-    Project, SurfaceFinish, SurfaceTexture, TerrainSettings, TerrainTexture,
+    builtin_catalog, compute_staircase_steps, sample_terrain_height, staircase_footprint_aabb,
+    ExteriorMaterial, Opening, OpeningType, PaintStyle, Project, StairStyle, SurfaceFinish,
+    SurfaceTexture, TerrainSettings, TerrainTexture,
 };
 
 /// Bevy plugin that spawns the `Homely 3D — 3D Viewer` window and keeps 3D geometry in sync.
@@ -376,6 +377,75 @@ fn rebuild_3d_scene(
                 .unwrap_or_else(SurfaceFinish::default_floor);
             let floor_mat = create_finish_material(&floor_finish, 2.5, true, &mut images, &mut materials);
 
+            // FR-14: Check if a staircase from a lower level cuts through this upper-level room
+            let stairwell_hole: Option<(f64, f64, f64, f64)> = if level_elev > 0.05 {
+                state.project.staircases.iter().find_map(|st| {
+                    let st_elev = state
+                        .project
+                        .levels
+                        .iter()
+                        .find(|l| l.id == st.level_id)
+                        .map(|l| l.elevation)
+                        .unwrap_or(0.0);
+                    if st_elev < level.elevation && st_elev + st.total_rise >= level.elevation - 0.5 {
+                        let (sx0, sz0, sx1, sz1) = staircase_footprint_aabb(st);
+                        let cx = (sx0 + sx1) * 0.5;
+                        let cz = (sz0 + sz1) * 0.5;
+                        if point_in_polygon(CoreVec2::new(cx, cz), &room.polygon) {
+                            return Some((sx0, sz0, sx1, sz1));
+                        }
+                    }
+                    None
+                })
+            } else {
+                None
+            };
+
+            if let Some((hx0, hz0, hx1, hz1)) = stairwell_hole {
+                let mut rx0 = f64::MAX;
+                let mut rz0 = f64::MAX;
+                let mut rx1 = f64::MIN;
+                let mut rz1 = f64::MIN;
+                for p in &room.polygon {
+                    rx0 = rx0.min(p.x);
+                    rz0 = rz0.min(p.y);
+                    rx1 = rx1.max(p.x);
+                    rz1 = rz1.max(p.y);
+                }
+                let cx0 = hx0.clamp(rx0, rx1);
+                let cx1 = hx1.clamp(rx0, rx1);
+                let cz0 = hz0.clamp(rz0, rz1);
+                let cz1 = hz1.clamp(rz0, rz1);
+                let slab_t = level.floor_slab_thickness.max(0.05) as f32;
+                let strips = [
+                    (rx0, rz0, rx1, cz0),
+                    (rx0, cz1, rx1, rz1),
+                    (rx0, cz0, cx0, cz1),
+                    (cx1, cz0, rx1, cz1),
+                ];
+                for (ax, az, bx, bz) in strips {
+                    let sw = (bx - ax) as f32;
+                    let sd = (bz - az) as f32;
+                    if sw > 0.02 && sd > 0.02 {
+                        let mx = ((ax + bx) * 0.5) as f32;
+                        let mz = ((az + bz) * 0.5) as f32;
+                        commands.spawn((
+                            SceneMesh3d,
+                            Mesh3d(meshes.add(Cuboid::new(sw, slab_t, sd))),
+                            MeshMaterial3d(foundation_mat.clone()),
+                            Transform::from_xyz(mx, level_elev - slab_t * 0.5, mz),
+                        ));
+                        commands.spawn((
+                            SceneMesh3d,
+                            Mesh3d(meshes.add(Plane3d::default().mesh().size(sw, sd))),
+                            MeshMaterial3d(floor_mat.clone()),
+                            Transform::from_xyz(mx, level_elev + 0.01, mz),
+                        ));
+                    }
+                }
+                continue;
+            }
+
             let positions: Vec<[f32; 3]> = room
                 .polygon
                 .iter()
@@ -720,6 +790,72 @@ fn rebuild_3d_scene(
                 )
                 .with_rotation(rot),
             ));
+        }
+
+        // Parametric staircases on this level (FR-13)
+        let tread_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(168, 126, 82),
+            perceptual_roughness: 0.6,
+            ..default()
+        });
+        let rail_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(68, 74, 84),
+            metallic: 0.4,
+            perceptual_roughness: 0.45,
+            ..default()
+        });
+        for stair in state
+            .project
+            .staircases
+            .iter()
+            .filter(|st| st.level_id == level.id)
+        {
+            let steps = compute_staircase_steps(stair);
+            if stair.style == StairStyle::Spiral {
+                let total_h = stair.total_rise.max(0.5) as f32;
+                commands.spawn((
+                    SceneMesh3d,
+                    Mesh3d(meshes.add(Cylinder::new(0.12, total_h))),
+                    MeshMaterial3d(rail_mat.clone()),
+                    Transform::from_xyz(
+                        stair.pos_x as f32,
+                        level_elev + total_h * 0.5,
+                        stair.pos_z as f32,
+                    ),
+                ));
+            }
+            for step in &steps {
+                let sw = step.width as f32;
+                let sd = step.depth as f32;
+                let sh = step.rise as f32;
+                let rot = Quat::from_rotation_y(step.rot_y as f32);
+                let top_y = level_elev + step.cy_top as f32;
+                commands.spawn((
+                    SceneMesh3d,
+                    Mesh3d(meshes.add(Cuboid::new(sw, sh, sd))),
+                    MeshMaterial3d(tread_mat.clone()),
+                    Transform::from_xyz(step.cx as f32, top_y - sh * 0.5, step.cz as f32)
+                        .with_rotation(rot),
+                ));
+                if stair.has_railing {
+                    let post_h = 0.90_f32;
+                    let side_off = (sw * 0.5 - 0.04).max(0.1);
+                    for sign in [-1.0_f32, 1.0_f32] {
+                        let local = rot * Vec3::new(sign * side_off, 0.0, 0.0);
+                        commands.spawn((
+                            SceneMesh3d,
+                            Mesh3d(meshes.add(Cuboid::new(0.04, post_h, 0.04))),
+                            MeshMaterial3d(rail_mat.clone()),
+                            Transform::from_xyz(
+                                step.cx as f32 + local.x,
+                                top_y + post_h * 0.5,
+                                step.cz as f32 + local.z,
+                            )
+                            .with_rotation(rot),
+                        ));
+                    }
+                }
+            }
         }
     }
 }

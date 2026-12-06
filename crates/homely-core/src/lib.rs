@@ -543,6 +543,215 @@ pub fn sample_terrain_height(settings: &TerrainSettings, x: f64, z: f64) -> f64 
     (n1 * 0.45 + n2) * f64::from(settings.amplitude_m)
 }
 
+/// Style of a parametric staircase (FR-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StairStyle {
+    #[default]
+    Straight,
+    LShaped,
+    UShaped,
+    Spiral,
+}
+
+/// A parametric staircase with automatic upper-floor slab cutout (FR-13 / FR-14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Staircase {
+    pub id: String,
+    pub name: String,
+    pub level_id: String,
+    pub style: StairStyle,
+    pub pos_x: f64,
+    pub pos_z: f64,
+    pub rot_y: f64,
+    pub width: f64,
+    pub total_rise: f64,
+    pub tread_depth: f64,
+    pub step_count: usize,
+    pub has_railing: bool,
+    pub flip_turn: bool,
+}
+
+/// Computed 3D step box for 2D/3D staircase rendering and slab cutouts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StairStep {
+    pub cx: f64,
+    pub cy_top: f64,
+    pub cz: f64,
+    pub rot_y: f64,
+    pub width: f64,
+    pub depth: f64,
+    pub rise: f64,
+}
+
+/// Computes the individual steps of a [`Staircase`] in world `(x, y, z)` coordinates.
+pub fn compute_staircase_steps(stair: &Staircase) -> Vec<StairStep> {
+    let n = stair.step_count.max(3);
+    let rise = stair.total_rise.max(0.5) / (n as f64);
+    let w = stair.width.max(0.5);
+    let td = stair.tread_depth.max(0.18);
+    let turn_sign = if stair.flip_turn { -1.0 } else { 1.0 };
+
+    let to_world = |lx: f64, lz: f64| -> (f64, f64) {
+        let c = stair.rot_y.cos();
+        let s = stair.rot_y.sin();
+        (stair.pos_x + lx * c + lz * s, stair.pos_z - lx * s + lz * c)
+    };
+
+    let mut steps = Vec::with_capacity(n);
+    match stair.style {
+        StairStyle::Straight => {
+            for i in 0..n {
+                let lz = (i as f64 + 0.5) * td;
+                let (cx, cz) = to_world(0.0, lz);
+                steps.push(StairStep {
+                    cx,
+                    cy_top: (i + 1) as f64 * rise,
+                    cz,
+                    rot_y: stair.rot_y,
+                    width: w,
+                    depth: td,
+                    rise,
+                });
+            }
+        }
+        StairStyle::LShaped => {
+            let half = n / 2;
+            let landing_z = (half as f64) * td + w * 0.5;
+            for i in 0..n {
+                if i < half {
+                    let lz = (i as f64 + 0.5) * td;
+                    let (cx, cz) = to_world(0.0, lz);
+                    steps.push(StairStep {
+                        cx,
+                        cy_top: (i + 1) as f64 * rise,
+                        cz,
+                        rot_y: stair.rot_y,
+                        width: w,
+                        depth: td,
+                        rise,
+                    });
+                } else if i == half {
+                    let (cx, cz) = to_world(0.0, landing_z);
+                    steps.push(StairStep {
+                        cx,
+                        cy_top: (i + 1) as f64 * rise,
+                        cz,
+                        rot_y: stair.rot_y,
+                        width: w,
+                        depth: w,
+                        rise,
+                    });
+                } else {
+                    let k = i - half - 1;
+                    let lx = turn_sign * (w * 0.5 + (k as f64 + 0.5) * td);
+                    let (cx, cz) = to_world(lx, landing_z);
+                    steps.push(StairStep {
+                        cx,
+                        cy_top: (i + 1) as f64 * rise,
+                        cz,
+                        rot_y: stair.rot_y + turn_sign * std::f64::consts::FRAC_PI_2,
+                        width: w,
+                        depth: td,
+                        rise,
+                    });
+                }
+            }
+        }
+        StairStyle::UShaped => {
+            let half = n / 2;
+            let gap = 0.15;
+            let run_z = (half as f64) * td;
+            for i in 0..n {
+                if i < half {
+                    let lz = (i as f64 + 0.5) * td;
+                    let (cx, cz) = to_world(0.0, lz);
+                    steps.push(StairStep {
+                        cx,
+                        cy_top: (i + 1) as f64 * rise,
+                        cz,
+                        rot_y: stair.rot_y,
+                        width: w,
+                        depth: td,
+                        rise,
+                    });
+                } else if i == half {
+                    let lx = turn_sign * (w * 0.5 + gap * 0.5);
+                    let (cx, cz) = to_world(lx, run_z + w * 0.5);
+                    steps.push(StairStep {
+                        cx,
+                        cy_top: (i + 1) as f64 * rise,
+                        cz,
+                        rot_y: stair.rot_y,
+                        width: w * 2.0 + gap,
+                        depth: w,
+                        rise,
+                    });
+                } else {
+                    let k = i - half - 1;
+                    let lx = turn_sign * (w + gap);
+                    let lz = run_z - (k as f64 + 0.5) * td;
+                    let (cx, cz) = to_world(lx, lz);
+                    steps.push(StairStep {
+                        cx,
+                        cy_top: (i + 1) as f64 * rise,
+                        cz,
+                        rot_y: stair.rot_y + std::f64::consts::PI,
+                        width: w,
+                        depth: td,
+                        rise,
+                    });
+                }
+            }
+        }
+        StairStyle::Spiral => {
+            let inner_r = 0.18;
+            let radius = inner_r + w * 0.5;
+            let step_ang = turn_sign * (std::f64::consts::TAU * 0.85) / (n as f64);
+            for i in 0..n {
+                let ang = (i as f64) * step_ang;
+                let lx = radius * ang.cos();
+                let lz = radius * ang.sin();
+                let (cx, cz) = to_world(lx, lz);
+                steps.push(StairStep {
+                    cx,
+                    cy_top: (i + 1) as f64 * rise,
+                    cz,
+                    rot_y: stair.rot_y - ang,
+                    width: w,
+                    depth: td.max(0.24),
+                    rise,
+                });
+            }
+        }
+    }
+    steps
+}
+
+/// Returns the 2D world bounding box `(min_x, min_z, max_x, max_z)` of a staircase for slab cutouts.
+pub fn staircase_footprint_aabb(stair: &Staircase) -> (f64, f64, f64, f64) {
+    let steps = compute_staircase_steps(stair);
+    let mut min_x = f64::MAX;
+    let mut min_z = f64::MAX;
+    let mut max_x = f64::MIN;
+    let mut max_z = f64::MIN;
+    for s in &steps {
+        let hw = s.width * 0.5;
+        let hd = s.depth * 0.5;
+        let c = s.rot_y.cos();
+        let sn = s.rot_y.sin();
+        for (lx, lz) in [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)] {
+            let wx = s.cx + lx * c + lz * sn;
+            let wz = s.cz - lx * sn + lz * c;
+            min_x = min_x.min(wx);
+            min_z = min_z.min(wz);
+            max_x = max_x.max(wx);
+            max_z = max_z.max(wz);
+        }
+    }
+    (min_x, min_z, max_x, max_z)
+}
+
 /// Surface material for exterior areas (patios, parking) and pathways.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -690,4 +899,6 @@ pub struct Project {
     pub exterior_areas: Vec<ExteriorArea>,
     #[serde(default)]
     pub pathways: Vec<Pathway>,
+    #[serde(default)]
+    pub staircases: Vec<Staircase>,
 }
