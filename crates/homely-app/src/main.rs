@@ -60,13 +60,15 @@ fn main() {
         .add_plugins(Viewer3dPlugin)
         .init_resource::<EditorState>()
         .init_resource::<DockLayout>()
-        .add_systems(Startup, setup_2d_ui_camera)
+        .init_resource::<IpcBridgeInbox>()
+        .add_systems(Startup, (setup_2d_ui_camera, start_ipc_bridge))
         .add_systems(EguiPrimaryContextPass, draw_dock_ui)
         .add_systems(Viewer3dEguiPass, draw_viewer3d_overlay_ui)
         .add_systems(
             Update,
             (
                 sync_editor_to_viewer3d,
+                process_ipc_requests,
                 attach_egui_to_viewer3d_camera,
                 apply_window_icons,
                 detect_active_gpu,
@@ -184,4 +186,53 @@ fn sync_editor_to_viewer3d(
     }
     *prev_editor_visible = Some(editor.show_3d_viewer);
     *prev_viewer_visible = Some(viewer.visible);
+}
+
+#[derive(Resource, Default)]
+struct IpcBridgeInbox {
+    rx: Option<
+        std::sync::Mutex<
+            std::sync::mpsc::Receiver<(
+                homely_core::ipc::IpcRequest,
+                std::sync::mpsc::Sender<homely_core::ipc::IpcResponse>,
+            )>,
+        >,
+    >,
+}
+
+fn start_ipc_bridge(mut inbox: ResMut<IpcBridgeInbox>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    inbox.rx = Some(std::sync::Mutex::new(rx));
+    std::thread::Builder::new()
+        .name("homely-ipc-bridge".into())
+        .spawn(move || {
+            let _ = homely_core::ipc::run_ipc_server(move |req| {
+                let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+                if tx.send((req, reply_tx)).is_err() {
+                    return homely_core::ipc::IpcResponse::err("app closed");
+                }
+                reply_rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or_else(|_| homely_core::ipc::IpcResponse::err("app timeout"))
+            });
+        })
+        .ok();
+}
+
+fn process_ipc_requests(inbox: Res<IpcBridgeInbox>, editor: ResMut<EditorState>) {
+    let Some(rx_mutex) = &inbox.rx else {
+        return;
+    };
+    let Ok(rx) = rx_mutex.try_lock() else {
+        return;
+    };
+    let ed = editor.into_inner();
+    while let Ok((req, reply_tx)) = rx.try_recv() {
+        let mutating = req.is_mutating();
+        let resp = homely_core::ipc::execute_ipc_request(&mut ed.project, &mut ed.history, req);
+        if mutating && resp.ok {
+            ed.dirty_3d = true;
+        }
+        let _ = reply_tx.send(resp);
+    }
 }

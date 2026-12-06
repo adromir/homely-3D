@@ -3497,6 +3497,8 @@ name = "homely-mcp"
 version = "0.1.0"
 dependencies = [
  "homely-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
