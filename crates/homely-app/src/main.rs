@@ -70,6 +70,7 @@ fn main() {
             (
                 sync_editor_to_viewer3d,
                 process_ipc_requests,
+                process_mobile_scans,
                 attach_egui_to_viewer3d_camera,
                 apply_window_icons,
                 detect_active_gpu,
@@ -235,5 +236,30 @@ fn process_ipc_requests(inbox: Res<IpcBridgeInbox>, editor: ResMut<EditorState>)
             ed.dirty_3d = true;
         }
         let _ = reply_tx.send(resp);
+    }
+}
+
+fn process_mobile_scans(editor: ResMut<EditorState>) {
+    let ed = editor.into_inner();
+    let mut payloads = Vec::new();
+    if let Some(srv) = &ed.mobile_sync {
+        if let Ok(rx) = srv.rx.try_lock() {
+            while let Ok(p) = rx.try_recv() {
+                payloads.push(p);
+            }
+        }
+    }
+    for payload in payloads {
+        match homely_core::sync_server::apply_mobile_scan(&mut ed.project, &mut ed.history, payload)
+        {
+            Ok(lvl_id) => {
+                ed.active_level_id = lvl_id;
+                ed.dirty_3d = true;
+                ed.status = "Mobile scan imported as new level".into();
+            }
+            Err(e) => {
+                ed.status = format!("Mobile scan error: {e}");
+            }
+        }
     }
 }

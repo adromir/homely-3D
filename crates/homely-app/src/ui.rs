@@ -528,6 +528,12 @@ pub fn draw_dock_ui(
                 if ui.button(ha_label).on_hover_text(s.menu_home_assistant).clicked() {
                     editor.show_ha_dialog = true;
                 }
+                if ui.button("📱 Scan").on_hover_text(s.menu_mobile_sync).clicked() {
+                    editor.show_mobile_sync_dialog = true;
+                }
+                if ui.button("🌐 Assets").on_hover_text(s.menu_online_assets).clicked() {
+                    editor.show_online_assets_dialog = true;
+                }
             });
         });
 
@@ -793,6 +799,8 @@ pub fn draw_dock_ui(
     draw_gpu_dialog(ctx, &mut editor);
     draw_level_dialog(ctx, &mut editor);
     draw_ha_dialog(ctx, &mut editor);
+    draw_mobile_sync_dialog(ctx, &mut editor);
+    draw_online_assets_dialog(ctx, &mut editor);
 
     // Floating ghost preview badge right next to the cursor while dragging a catalog asset
     if let Some(ref item) = editor.dragging_catalog_item {
@@ -4663,6 +4671,153 @@ fn draw_ha_dialog(ctx: &egui::Context, editor: &mut EditorState) {
         });
     if !open {
         editor.show_ha_dialog = false;
+    }
+}
+
+fn draw_mobile_sync_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_mobile_sync_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    egui::Window::new(s.menu_mobile_sync)
+        .open(&mut open)
+        .resizable(false)
+        .default_width(360.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("LAN IP:");
+                ui.text_edit_singleline(&mut editor.mobile_sync_host);
+            });
+            let running = editor.mobile_sync.is_some();
+            ui.horizontal(|ui| {
+                if !running {
+                    if ui.button("Start Server (Port 8089)").clicked() {
+                        match homely_core::sync_server::MobileSyncServer::start(
+                            &editor.mobile_sync_host,
+                        ) {
+                            Ok(srv) => {
+                                editor.mobile_sync = Some(srv);
+                                editor.status = "Mobile sync server listening on :8089".into();
+                            }
+                            Err(e) => editor.status = e,
+                        }
+                    }
+                } else if ui.button("Stop Server").clicked() {
+                    editor.mobile_sync = None;
+                    editor.status = "Mobile sync server stopped".into();
+                }
+            });
+            if let Some(srv) = &editor.mobile_sync {
+                ui.separator();
+                ui.label(format!("Bearer Token: {}", srv.token));
+                ui.label(format!("Endpoint: POST http://{}:8089/api/scan", editor.mobile_sync_host));
+                let size = srv.qr_size.max(1);
+                let cell = 4.0_f32;
+                let side = size as f32 * cell;
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+                let p = ui.painter_at(rect);
+                p.rect_filled(rect, 0.0, egui::Color32::WHITE);
+                for y in 0..size {
+                    for x in 0..size {
+                        if srv.qr_modules[y * size + x] {
+                            let r = egui::Rect::from_min_size(
+                                rect.min + egui::vec2(x as f32 * cell, y as f32 * cell),
+                                egui::vec2(cell, cell),
+                            );
+                            p.rect_filled(r, 0.0, egui::Color32::BLACK);
+                        }
+                    }
+                }
+            }
+        });
+    if !open {
+        editor.show_mobile_sync_dialog = false;
+    }
+}
+
+fn draw_online_assets_dialog(ctx: &egui::Context, editor: &mut EditorState) {
+    if !editor.show_online_assets_dialog {
+        return;
+    }
+    let mut open = true;
+    let s = tr(editor.lang);
+    egui::Window::new(s.menu_online_assets)
+        .open(&mut open)
+        .resizable(true)
+        .default_width(520.0)
+        .show(ctx, |ui| {
+            use homely_core::assets_online::{
+                download_online_asset, fetch_online_catalog, OnlineSource,
+            };
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut editor.online_source,
+                    OnlineSource::PolyHavenTextures,
+                    "Poly Haven Textures",
+                );
+                ui.selectable_value(
+                    &mut editor.online_source,
+                    OnlineSource::PolyHavenModels,
+                    "Poly Haven Models",
+                );
+                ui.selectable_value(
+                    &mut editor.online_source,
+                    OnlineSource::AmbientCgMaterials,
+                    "ambientCG",
+                );
+                ui.selectable_value(
+                    &mut editor.online_source,
+                    OnlineSource::CustomFeed,
+                    "Custom Feed",
+                );
+            });
+            if editor.online_source == OnlineSource::CustomFeed {
+                ui.horizontal(|ui| {
+                    ui.label("Feed URL:");
+                    ui.text_edit_singleline(&mut editor.online_custom_feed);
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Fetch Catalog (CC0/CC-BY)").clicked() {
+                    let custom = if editor.online_source == OnlineSource::CustomFeed {
+                        Some(editor.online_custom_feed.as_str())
+                    } else {
+                        None
+                    };
+                    match fetch_online_catalog(editor.online_source, custom) {
+                        Ok(list) => {
+                            editor.online_status = format!("Loaded {} assets", list.len());
+                            editor.online_assets = list;
+                        }
+                        Err(e) => editor.online_status = e,
+                    }
+                }
+                ui.label(&editor.online_status);
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                let list = editor.online_assets.clone();
+                for entry in list {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("[{}] {} ({})", entry.license, entry.name, entry.kind));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Download").clicked() {
+                                let dest = std::path::PathBuf::from("libraries").join("online");
+                                match download_online_asset(&entry, &dest) {
+                                    Ok(p) => {
+                                        editor.online_status = format!("Saved {}", p.display());
+                                    }
+                                    Err(e) => editor.online_status = e,
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        });
+    if !open {
+        editor.show_online_assets_dialog = false;
     }
 }
 

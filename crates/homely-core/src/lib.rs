@@ -6,6 +6,7 @@
 //! - 3D coordinates (Bevy / glTF Y-up): `X` width, `Y` height above level floor, `Z` depth
 //! - Angles: radians
 
+pub mod assets_online;
 pub mod command;
 pub mod db;
 pub mod export3d;
@@ -16,6 +17,7 @@ pub mod rooms;
 pub mod sh3d;
 pub mod sh3x;
 pub mod svg;
+pub mod sync_server;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
